@@ -16,7 +16,7 @@ Bilive 把一场 B 站录播整理成可投稿的切片。在录播库选择场�
 |---|---|
 | 配置工作台、处理候选、找回审核草稿或查保留期 | [使用说明](docs/usage/README.md) |
 | 做封面、编辑投稿、查草稿和队列状态 | [投稿页说明](docs/development/submission-editor.md) |
-| 查近期交付、真实切片待验项和后续方向 | [开发与验收计划](docs/development/optimization.md) |
+| 查自动封面进度、实片验收和开源项目参考 | [开发与验收计划](docs/development/optimization.md) |
 | 修改 API、Worker、媒体或上传逻辑 | [项目结构与状态约定](docs/development/project.md) |
 | 追溯旧实验、故障和验收证据 | [历史索引](docs/history/README.md) |
 
