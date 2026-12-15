@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import logging
+import os
 import time
 from pathlib import Path
 
@@ -25,6 +26,8 @@ def _cutoff(now):
 
 
 def _due_today(state, now):
+    if state.get('blind_cutoff'):
+        return now >= state['blind_cutoff']
     cutoff = _cutoff(now).timestamp()
     return state['registered'] <= cutoff <= now
 
@@ -85,6 +88,12 @@ def register_remux(wb, rel, *, now=None):
                 or wb.list(rel)):
             return True
         state = dict(task=task, source_relpath=rel, registered=now, enabled_at=since, phase='queued')
+        # 盲测只覆盖本次启动到次晨的新录播，跨午夜仍可提交。普通场次沿用原规则。
+        start = int(os.environ.get('BILIVE_BLIND_START') or 0)
+        if start:
+            cutoff = _cutoff(start).timestamp()
+            if start <= now < cutoff + 8.5 * 3600 and source.stat().st_mtime >= start:
+                state['blind_cutoff'] = cutoff
         _write(path, state)
         _display(wb, state, 'queued', '录播已就绪，正在等待准备夜间批量输入')
     return True
@@ -231,7 +240,10 @@ def execute_batch(wb, pipeline, task, *, clock=time.time, client_factory=None):
             return {'ok': True, 'cancelled': True}
         if state['phase'] == 'queued':
             _display(wb, state, 'preparing', '正在本机准备候选视频和批量请求')
-            pipeline.prepare_batch(rel, task, folder)
+            if state.get('blind_cutoff'):
+                pipeline.prepare_batch(rel, task, folder, blind=True)
+            else:
+                pipeline.prepare_batch(rel, task, folder)
             plan = _read(folder / 'analysis-plan.json')
             parts = [dict(p, output=f'result-{i}.json') for i, p in enumerate(plan['parts'])]
             for part in parts:

@@ -35,6 +35,44 @@ def configure(root: Path, videos: Path | None = None, config: Path | None = None
     return output
 
 
+def guard_live_connector(connector):
+    """拒绝代理连接，包括重定向到新 CDN 后临时指定的代理。"""
+    connect = connector.connect
+
+    async def direct(request, *args, **kwargs):
+        if request.proxy is not None:
+            raise OSError('录制器拒绝通过代理连接直播源')
+        return await connect(request, *args, **kwargs)
+
+    connector.connect = direct
+
+
+def guard_stream_session(recorder_type):
+    """blrec 的 FLV 及 HLS 下载共用这个 requests 会话，和弹幕连接分开。"""
+    from functools import wraps
+    init = recorder_type.__init__
+    if getattr(init, '_bilive_direct', False):
+        return
+
+    @wraps(init)
+    def direct_init(self, *args, **kwargs):
+        init(self, *args, **kwargs)
+        session = self._session
+        session.trust_env = False
+        session.proxies.clear()
+        send = session.send
+
+        def direct_send(request, **options):
+            if any((options.get('proxies') or {}).values()):
+                raise OSError('录制器拒绝通过代理下载直播流')
+            return send(request, **options)
+
+        session.send = direct_send
+
+    direct_init._bilive_direct = True
+    recorder_type.__init__ = direct_init
+
+
 def create_app(root: Path, videos: Path):
     # Native blrec creates its aiohttp connector while importing Application.
     # Construct it inside the serving event loop, as uvicorn's import entry did.
@@ -49,6 +87,11 @@ def create_app(root: Path, videos: Path):
     install_danmu_api_fix()
     from blrec.web import app
     from blrec.web.main import app as native_application
+    # blrec.setting 必须在 core 之前加载；原生任务会在 ASGI startup 时创建。
+    from blrec.bili.net import connector
+    from blrec.core.stream_recorder_impl import StreamRecorderImpl
+    guard_live_connector(connector)
+    guard_stream_session(StreamRecorderImpl)
     from bilive.recorder.monitor import install_monitor_controls
     install_monitor_controls(app, native_application)
     jobs = ActionJobStore(Path(os.environ.get('BILIVE_JOBS_DIR', root / '.bilive-jobs')))

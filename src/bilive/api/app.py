@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictBool
 
+from bilive.analysis import blind
 from bilive.config.settings import load_settings
 from bilive.db.conn import DatabaseUnavailable, open_connection, require_table
 from bilive.domain.models import (
@@ -496,6 +497,32 @@ def get_recording_evidence(task_id: str,limit: int=Query(20,ge=1,le=100),offset:
     from bilive.media.evidence import recording_evidence
     validate_id(task_id)
     return recording_evidence(workbench,task_id,limit,offset)
+
+
+class BlindVote(BaseModel):
+    choice: int = Field(ge=-2, le=4, strict=True)
+    note: str = Field(default='', max_length=1500)
+
+
+@app.get('/api/blind')
+def blind_list():
+    return {'items': blind.overview(workbench), 'session': int(os.environ.get('BILIVE_BLIND_START') or 0)}
+
+
+@app.get('/api/blind/{key}')
+def blind_case(key: str):
+    return blind.public(workbench, key)
+
+
+@app.get('/api/blind/{key}/media')
+def blind_media(key: str):
+    trial = blind.read(blind.trial_path(workbench, key))
+    return FileResponse(blind.media(workbench, trial)[0], media_type='video/mp4')
+
+
+@app.post('/api/blind/{key}/vote')
+def blind_vote(key: str, request: BlindVote):
+    return blind.vote(workbench, key, request.choice, request.note)
 
 
 @app.get("/api/media/source/{task_id}")

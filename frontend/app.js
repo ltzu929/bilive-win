@@ -1,5 +1,6 @@
 const PAGES = {
   library: renderManualWorkbench,
+  blind: renderBlind,
   live: renderNativeRooms,
   publish: renderPublish,
   submission: renderSubmission,

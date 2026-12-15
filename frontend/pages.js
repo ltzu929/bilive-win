@@ -359,7 +359,7 @@ function drawNativeRooms() {
           const info = r.room_info || {},
             s = r.task_status || {},
             live = info.live_status === 1;
-          return `<tr data-room-select="${roomId(r)}" class="${roomId(r) === view.selected ? "selected" : ""}"><td><div class="video-cell"><div class="thumb">${roomCoverHTML(r)}</div><div><h3 title="${htmlEscape(roomName(r))}">${htmlEscape(roomName(r))}</h3><p title="${htmlEscape(info.title || "暂无直播标题")}">${htmlEscape(info.title || "暂无直播标题")}</p><small title="房间 ${roomId(r)}">房间 ${roomId(r)}</small></div></div></td><td><span class="live-state ${live ? "text-red" : "muted"}"><i></i>${live ? "直播中" : info.live_status == null ? "状态未知" : "未开播"}</span></td><td>${statusBadge(!s.recorder_enabled ? "自动录制关闭" : recordingLabels[s.running_status] || "状态未知", s.running_status === "recording" && s.recorder_enabled ? "blue" : "muted")}</td><td class="num">${recordedTime(s.rec_elapsed)}</td><td><button class="text-button">查看</button></td></tr>`;
+          return `<tr data-room-select="${roomId(r)}" class="${roomId(r) === view.selected ? "selected" : ""}"><td><div class="video-cell"><div class="thumb">${roomCoverHTML(r)}</div><div><h3 title="${htmlEscape(roomName(r))}">${htmlEscape(roomName(r))}</h3><p title="${htmlEscape(info.title || "暂无直播标题")}">${htmlEscape(info.title || "暂无直播标题")}</p><small title="房间 ${roomId(r)}">房间 ${roomId(r)}</small></div></div></td><td><span class="live-state ${live ? "text-red" : "muted"}"><i></i>${live ? "直播中" : info.live_status == null ? "状态未知" : "未开播"}</span></td><td>${statusBadge(!s.monitor_enabled && !s.recorder_enabled ? "监测与录制已关" : !s.recorder_enabled ? "仅监测" : !s.monitor_enabled && s.running_status !== "recording" ? "监测已关" : recordingLabels[s.running_status] || "状态未知", s.running_status === "recording" && s.recorder_enabled ? "blue" : "muted")}</td><td class="num">${recordedTime(s.rec_elapsed)}</td><td><button class="text-button">查看</button></td></tr>`;
         })
         .join("") ||
       '<tr><td colspan="5">录制器当前没有加载直播间。可刷新列表；若已有房间配置，请检查录制器启动是否成功。</td></tr>'
@@ -445,7 +445,8 @@ function liveDetail(r) {
   const s = r.task_status || {},
     id = roomId(r);
   return `<div class="detail-preview">${roomCoverHTML(r)}${r.room_info?.live_status === 1 ? '<span class="live-overlay">直播中</span>' : ""}</div><h2>${htmlEscape(roomName(r))} · ${htmlEscape(r.room_info?.title || "暂无标题")}</h2><div class="detail-summary">${detailRow("当前文件", "暂无文件名数据")}${detailRow("已写入大小", bytesLabel(s.rec_total))}${detailRow("已录时长", recordedTime(s.rec_elapsed))}${detailRow("已收弹幕", s.danmu_total)}<div class="detail-row"><span>当前时间</span><strong data-live-clock>${htmlEscape(beijingTime(Date.now() / 1000))}</strong></div></div><section class="detail-section"><a class="detail-link" href="${pageLink("library", { room: id })}">${icon("player-play")}查看该主播录播${icon("chevron-right")}</a><a class="detail-link" href="${pageLink("streamer", { room: id })}">${icon("user")}主播档案${icon("chevron-right")}</a></section><section class="detail-section"><h3>最近事件</h3><p class="muted">暂无事件数据</p></section><details class="room-controls" ${liveRooms.controlsOpen ? "open" : ""}><summary>录制控制</summary><div class="action-row">${[
-    ["monitor_start", "启动监测"],
+    ...(!s.monitor_enabled || !s.recorder_enabled ? [["start", "开启监测并录制"]] : []),
+    ["monitor_start", "仅启动监测"],
     ["monitor_stop", "停止监测"],
     ["enable", "启用录制"],
     ["disable", "暂停录制"],

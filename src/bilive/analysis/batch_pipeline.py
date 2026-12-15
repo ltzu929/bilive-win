@@ -20,7 +20,7 @@ def _checked_source(pipeline, rel, task_id):
     return source, [stat.st_size, stat.st_mtime_ns]
 
 
-def prepare(pipeline, rel, task_id, folder):
+def prepare(pipeline, rel, task_id, folder, *, blind=False):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     plan_path = folder / 'analysis-plan.json'
@@ -58,6 +58,18 @@ def prepare(pipeline, rel, task_id, folder):
             plan['transcripts'][custom_id] = prepared['transcript']
             entry['state'] = 'batch_waiting'
             yield custom_id, prepared['results']
+            if blind and i < 3:
+                from bilive.analysis.blind import context_for, variant
+                ctx = context_for(pipeline, entry, danmaku, prepared['transcript'], plan['artist'],
+                                  str(profile.get('approved_guidance', ''))[:2000])
+                plan.setdefault('blind', {})[custom_id] = ctx
+                if i == 0:
+                    try:
+                        alternative = variant(prepared['results'], 'D', ctx)
+                    except (ValueError, KeyError, TypeError) as exc:
+                        plan['blind_error'] = str(exc)[:120]
+                    else:
+                        yield custom_id + '-D', alternative
 
     parts = write_batch_parts(folder, request_lines())
     plan['parts'] = [{'file': path.name, 'custom_ids': ids} for path, ids in parts]
@@ -103,4 +115,7 @@ def apply(pipeline, rel, task_id, folder, rows):
                              'usage': row['response']['body'].get('usage', {})})
         except (AttributeError, KeyError, IndexError, TypeError, ValueError) as exc:
             prepared.append({'error': str(exc)})
+    if plan.get('blind'):
+        from bilive.analysis.blind import record_batch
+        record_batch(pipeline, plan, rows, bindings, prepared, Path(folder))
     return pipeline._apply_results(rel, source, plan['duration'], history, bindings, prepared)

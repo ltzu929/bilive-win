@@ -1,4 +1,4 @@
-param([switch]$NoBrowser)
+param([switch]$NoBrowser, [switch]$BlindTest)
 $ErrorActionPreference = 'Stop'
 $projectDir = $PSScriptRoot
 $url = 'http://127.0.0.1:2233/workbench/'
@@ -48,6 +48,19 @@ $logDir = Join-Path $projectDir 'logs/startup'
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $projectDir '.runtime') | Out-Null
 $started = @()
+if ($BlindTest) {
+    if ($missing.Count -ne $entries.Count) { throw 'Blind test requires a cold start of all three services.' }
+    # Keep older jobs on disk. Dashboard and recorder pass these settings to later Worker wakes.
+    $env:BILIVE_HELD_JOBS = @(Get-ChildItem -LiteralPath (Join-Path $projectDir '.bilive-jobs') -File |
+        Where-Object { $_.Name -match '\.(pending|processing)\.json$' } |
+        ForEach-Object { $_.Name.Split('.')[0] }) -join ','
+    $env:BILIVE_AUTO_UPLOAD = '0'
+    $env:BILIVE_BLIND_START = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds().ToString()
+    $pause = Join-Path $projectDir '.runtime/worker-paused'
+    if (Test-Path -LiteralPath $pause) {
+        Rename-Item -LiteralPath $pause -NewName "worker-paused.before-$env:BILIVE_BLIND_START"
+    }
+}
 foreach ($entry in $missing) {
     $name = $entry.Name
     $scriptPath = Join-Path $projectDir "$name.ps1"

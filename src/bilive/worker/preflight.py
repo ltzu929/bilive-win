@@ -39,6 +39,9 @@ def asr_dependency_snapshot(settings):
 
 
 def check_action(job, settings=None) -> tuple[bool, str]:
+    held = os.environ.get('BILIVE_HELD_JOBS')
+    if held and job.job_id in held.split(','):
+        return False, '盲测启动前的历史任务，本次运行保留暂停'
     if job.action == 'start_analysis' and settings is not None:
         from bilive.domain.models import source_relpath_from_task_id
         source = (settings.videos_root() / source_relpath_from_task_id(job.target)).resolve()

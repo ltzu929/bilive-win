@@ -155,6 +155,44 @@ a:hover {
   overflow: auto;
   padding: 28px 36px 40px;
 }
+.blind-bar, .blind-links, .blind-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.blind-links { justify-content: center; gap: 24px; }
+.blind-bar { margin: 12px 0 20px; }
+.blind-bar select { max-width: min(54vw, 740px); margin-left: 8px; }
+.blind-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: 20px;
+  align-items: start;
+}
+.blind-player, .blind-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow);
+  padding: 18px;
+}
+.blind-player { position: sticky; top: 0; }
+.blind-player video { width: 100%; aspect-ratio: 16 / 9; background: #111827; border-radius: 6px; }
+.blind-grid, #blind-options { display: grid; gap: 14px; overflow-wrap: anywhere; }
+.blind-card { display: grid; gap: 10px; justify-items: start; }
+.blind-card h3 { font-size: 16px; }
+.blind-card.winner { border-color: var(--blue); background: var(--blue-softer); }
+.blind-top { width: 100%; color: var(--blue-deep); }
+.blind-verdict { font-weight: 600; white-space: pre-wrap; }
+.page-blind .action-row { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0; }
+.page-blind textarea { width: 100%; resize: vertical; }
+@media (max-width: 980px) {
+  .blind-layout { grid-template-columns: minmax(0, 1fr); }
+  .blind-player { position: static; }
+  .blind-bar select { max-width: 65vw; }
+}
 .page-head {
   display: flex;
   align-items: flex-start;

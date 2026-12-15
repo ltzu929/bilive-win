@@ -17,6 +17,8 @@ dependencies = [
 
 [project.optional-dependencies]
 pipeline = [
+  "jieba==0.42.1",
+  "pypinyin==0.55.0",
   "setuptools>=68,<81", # zhconv still imports pkg_resources
   "openai>=1.0",
   "faster-whisper>=1.0",
@@ -28,6 +30,8 @@ pipeline = [
   "bilitool @ git+https://github.com/timerring/bilitool.git@aefaff618235d7f94db35213a1c938126b25cac7",
 ]
 dev = [
+  "jieba==0.42.1",
+  "pypinyin==0.55.0",
   "setuptools>=68,<81",
   "requests>=2.31",
   "zhconv>=1.4",

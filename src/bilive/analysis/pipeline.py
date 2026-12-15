@@ -247,9 +247,9 @@ class AnalysisPipeline:
         return self._apply_results(source_relpath, source, duration, history, bindings, prepared)
 
     @_release_asr_after_task
-    def prepare_batch(self, source_relpath: str, task_id: str, folder: Path) -> list[Path]:
+    def prepare_batch(self, source_relpath: str, task_id: str, folder: Path, *, blind=False) -> list[Path]:
         from bilive.analysis.batch_pipeline import prepare
-        return prepare(self, source_relpath, task_id, folder)
+        return prepare(self, source_relpath, task_id, folder, blind=blind)
 
     @_release_asr_after_task
     def apply_batch(self, source_relpath: str, task_id: str, folder: Path, results: dict) -> dict:
