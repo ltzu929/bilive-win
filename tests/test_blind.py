@@ -41,6 +41,7 @@ def test_session_holds_previous_tasks(monkeypatch):
     monkeypatch.setenv('BILIVE_HELD_JOBS', 'old,older')
     assert not check_action(SimpleNamespace(job_id='old', action='force_expired'))[0]
     assert check_action(SimpleNamespace(job_id='new', action='force_expired'))[0]
+    assert check_action(SimpleNamespace(action='force_expired'))[0]
 
 
 def test_only_blind_session_accepts_late_recording(recording, monkeypatch):

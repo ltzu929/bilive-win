@@ -11,6 +11,7 @@ import time
 from functools import lru_cache
 from pathlib import Path
 
+from bilive.analysis.audience import peak_evidence
 from bilive.domain.models import task_id_from_source_relpath
 from bilive.worker.locks import ProcessLock
 
@@ -27,8 +28,8 @@ GUIDE = (
     '以可用的原声、紧邻上下文和后续反应核对，证据不足就保留疑问，不强加暗示或编造梗。'
     '不要把早先无关的同词弹幕串成起因。晚到的解释性弹幕可辅助理解，不能当主播原话、'
     '不能把观众的延伸当事实，也不为纳入弹幕而拖长切点。保留必要铺垫和回扣。'
-    '普通故事、观点和画面反应也可独立成立。用一句具体的话解释看点，证据列时间和相关原话或动作。'
-    '把解释写在 why_viewer_would_watch 和 editorial_suggestion.angle，依据写在 editorial_suggestion.evidence。'
+    '普通故事、观点和画面反应也可独立成立。不要为了凑反转而编造自我打脸或隐含义。'
+    '用一句具体的话解释看点，证据列时间和相关原话或动作。'
 )
 NOISE = re.compile(r'^(?:[\W_哈啊哦呜笑草乐鹅哇嘿嘻泪]+|(?:kusa|233+|666+|hhh+|www+)+|\[.*?\])$', re.I)
 
@@ -98,6 +99,7 @@ def variant(line, code, context, transcript=None):
             raise ValueError('校对组需要带时间的人工校对字幕')
         params['candidate_transcript'] = transcript.strip()
     elif code == 'D':
+        params['full_chat'] = params['danmaku_text']
         params['danmaku_text'] = chat
     elif code != 'C':
         raise ValueError('未知音画实验组')
@@ -140,8 +142,7 @@ def card(results):
                 span=[trim.trim_start, trim.trim_end] if trim else None)
 
 
-def reread(mimo, context, original):
-    from openai import OpenAI
+def reread_prompt(context, original):
     # 只继承原版的切点，避免错误标题诱导复核。窗口外的弹幕单独标注为解释线索。
     start, end = original['span']
     def window(key, before, after):
@@ -152,15 +153,27 @@ def reread(mimo, context, original):
                    asr=window('candidate_transcript', 12, 5), chat=window('selected_chat', 10, 35))
     if not payload['asr']:
         raise ValueError('所选区间缺少字幕')
+    # 复核切点可与召回峰相距很远，不能拿别处的反应解释这一段。
+    a, b = context.get('core_start'), context.get('core_end')
+    if a is not None and b is not None and a < end + 10 and b > start:
+        payload['附近反应'] = peak_evidence(context.get('danmaku_text'), context['candidate_transcript'],
+                                          a, b, has_audio=False)
     payload['同音词典候选（按语境核实）'] = [h for h in context.get('homophones', [])
                                       if h.split(' → ')[0] in payload['asr']]
-    prompt = (GUIDE + '\n这是独立的纯文字复核，你没有听见原声或看到画面。'
-              '固定 span 选段，asr 是有同音错误的机器草稿，chat 是可能延迟的观众留言。'
-              '标题只写段内内容，段外线索可用来理解。不要将机翻错字当成包袱。'
-              '返回 JSON，先给 reading（疑似误识别的词及常见写法，无则空），'
-              '再给 evidence（时间与依据，不把猜测改写成引语）、angle（点明前后关联及反差，'
-              '若有隐含义，直接说明具体含义）、title（短标题）三个非空字符串。\n'
-              + json.dumps(payload, ensure_ascii=False))
+    return (GUIDE + '\n这是独立的纯文字复核，你没有听见原声或看到画面。'
+            '固定 span 选段，asr 是有同音错误的机器草稿，chat 是可能延迟的观众留言。'
+            '标题只写段内内容，段外线索可用来理解。'
+            '如果大家在评论说话或唱歌的方式，结合原话和多条反应解释表演，标明哪些是观众形容。'
+            '不要把调侃当真实故障，不能断言音色、设备或打赏动机。'
+            '只有礼节性问候、测试配合或例行问答时，标题填“不建议切片”，说明缺少什么。'
+            '返回 JSON，先给 reading（疑似误识别的词及常见写法，无则空），'
+            '再给 evidence（时间与依据）、angle（一句话说明具体看点或不足）、title（短标题）三个非空字符串。\n'
+            + json.dumps(payload, ensure_ascii=False))
+
+
+def reread(mimo, context, original):
+    from openai import OpenAI
+    prompt = reread_prompt(context, original)
     with OpenAI(api_key=os.environ['MIMO_API_KEY'], base_url=mimo.base_url, max_retries=0) as client:
         response = client.chat.completions.create(
             model=mimo.model, timeout=min(45, mimo.timeout), max_completion_tokens=750,
