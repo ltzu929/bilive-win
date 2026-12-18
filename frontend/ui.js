@@ -180,7 +180,7 @@ async function loadVideoThumbnails() {
       video.onerror = finish;
       video.onloadedmetadata = () => {
         if (video.duration > 0)
-          video.currentTime = Math.min(0.5, video.duration / 2);
+          video.currentTime = host.dataset.at ? Math.min(Number(host.dataset.at) + 0.5, video.duration) : Math.min(0.5, video.duration / 2);
         else finish();
       };
       video.onseeked = () => {
@@ -199,7 +199,7 @@ async function loadVideoThumbnails() {
               video.videoHeight * scale,
             );
             const img = document.createElement("img");
-            img.alt = "成片预览";
+            img.alt = host.dataset.at ? "片段预览" : "成片预览";
             img.src = canvas.toDataURL("image/jpeg", 0.85);
             host.replaceChildren(img);
             if (host.dataset.duration) {
@@ -218,7 +218,7 @@ async function loadVideoThumbnails() {
     });
   }
 }
-async function readAllPages(path, current) {
+async function readAllPages(path, current, onProgress) {
   const items = [];
   let offset = 0;
   while (true) {
@@ -228,6 +228,7 @@ async function readAllPages(path, current) {
     if (!current()) return null;
     items.push(...data.items);
     offset += data.items.length;
+    onProgress?.(offset,data.total);
     if (offset >= data.total) return items;
     if (!data.items.length) throw new Error("列表读取未完成，请刷新后重试");
   }

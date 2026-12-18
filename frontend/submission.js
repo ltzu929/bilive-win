@@ -4,13 +4,15 @@ let submissionView = null;
 const submissionFields = ['title', 'description', 'tags', 'tid', 'topic', 'season', 'dynamic', 'reason'];
 const submissionSourceId = s => btoa(Array.from(new TextEncoder().encode(s.source_relpath.replaceAll('\\', '/')), b => String.fromCharCode(b)).join('')).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 const submissionDraftKey = s => `bilive:metadata:${submissionSourceId(s)}:${s.segment_id}`;
-const submissionReturnLink = s => pageLink('library', {source_task_id: submissionSourceId(s), segment_id: s.segment_id, mode: 'final'});
+const submissionReturnLink = s => pageParams().get("from")==="review"
+  ? pageLink("review",{segment_id:s.segment_id,from:pageParams().get("origin")||"home"})
+  : pageLink('library', {source_task_id: submissionSourceId(s), segment_id: s.segment_id, mode: 'final'});
 const submissionOption = (value, label) => `<option value="${htmlEscape(JSON.stringify(value))}">${htmlEscape(label)}</option>`;
 const submissionTopicLabel = t => `${t.name}${t.mission_id ? ' · 活动' : ''}`;
 const submissionSeasonLabel = s => `${s.title} / ${s.section_title}`;
 
 function submissionSummaryHTML(s) {
-  return `<section class="submission-summary"><h3>投稿资料</h3><strong>${htmlEscape(s.title || '尚未填写标题')}</strong><p>${htmlEscape(s.description || '尚未填写简介')}</p><p class="hint">${htmlEscape((s.tags || []).join(' · ') || '尚未填写标签')}${s.topic ? ` · #${htmlEscape(s.topic.name)}#` : ''}</p>${s.season ? `<p class="hint">合集：${htmlEscape(submissionSeasonLabel(s.season))}</p>` : ''}<p class="hint">${s.publish_approval ? '已提交的资料可在发布队列查看。' : '确认成片后点击“去投稿”，检查封面并完善投稿资料。'}</p></section>`;
+  return `<section class="submission-summary"><h3>投稿资料</h3><strong>${htmlEscape(s.title || '尚未填写标题')}</strong><p>${htmlEscape(s.description || '尚未填写简介')}</p><p class="hint">${htmlEscape((s.tags || []).join(' · ') || '尚未填写标签')}${s.topic ? ` · #${htmlEscape(s.topic.name)}#` : ''}</p>${s.season ? `<p class="hint">合集：${htmlEscape(submissionSeasonLabel(s.season))}</p>` : ''}<p class="hint">${s.publish_approval ? '已提交的资料可在发布管理查看。' : '确认成片后点击“去投稿”，检查封面并完善投稿资料。'}</p></section>`;
 }
 
 async function renderSubmission() {
@@ -22,7 +24,7 @@ async function renderSubmission() {
   main.innerHTML = pageHead('视频投稿', '填写投稿资料，确认后提交') + emptyState('正在读取成片…');
   const id = pageParams().get('segment_id');
   if (!id) {
-    main.innerHTML = pageHead('视频投稿') + emptyState('请从成片确认或发布队列选择一条切片。') + '<a class="btn btn-primary" href="#/publish">打开发布队列</a>';
+    main.innerHTML = pageHead('视频投稿') + emptyState('请从成片确认或发布管理选择一条切片。') + '<a class="btn btn-primary" href="#/publish">打开发布管理</a>';
     return;
   }
   try {
@@ -30,6 +32,7 @@ async function renderSubmission() {
     if (!current()) return;
     const view = submissionView = {segment: s, current, busy: false, dirty: false, draftRevision: s.revision};
     drawSubmission(view);
+    if (pageParams().has("cover")) document.getElementById("cover-editor")?.scrollIntoView({block:"center"});
   } catch (error) { if (current()) pageError('视频投稿', error, renderSubmission); }
 }
 
@@ -38,7 +41,7 @@ function drawSubmission(view) {
   const meta = recordingMeta({source_relpath: s.source_relpath});
   document.getElementById('main').innerHTML = `
     <div class="submission-shell">
-      <nav class="submission-breadcrumb" aria-label="当前位置"><a href="#/publish">发布队列</a><span>/</span><span aria-current="page">视频投稿</span></nav>
+      <nav class="submission-breadcrumb" aria-label="当前位置"><a href="#/publish">发布管理</a><span>/</span><span aria-current="page">视频投稿</span></nav>
       ${pageHead('视频投稿', '确认当前成片，完善投稿资料', `<a class="btn btn-secondary" href="${submissionReturnLink(s)}">${icon('arrow-left')}返回成片检查</a>`)}
       <div id="submission-notice" role="status"></div>
       <div class="submission-layout">
@@ -135,6 +138,8 @@ function submissionChanged(view) {
 function updateSubmission(view) {
   if (!view.current()) return;
   const s = view.segment, locked = submissionLocked(view), stale = view.draftRevision !== s.revision;
+  const discard = document.getElementById("discard-open");
+  if (discard) discard.disabled = locked || stale;
   document.getElementById('submission-fields').disabled = locked;
   for (const id of ['submission-save', 'submission-submit', 'submission-generate']) document.getElementById(id).disabled = locked || stale;
   document.getElementById('submission-save').disabled ||= !view.dirty;
@@ -143,7 +148,7 @@ function updateSubmission(view) {
   const apply = document.getElementById('review-metadata-apply');
   if (apply) apply.disabled = locked || stale;
   const noticeEl = document.getElementById('submission-notice');
-  noticeEl.innerHTML = s.publish_approval ? notice('这条切片已提交，投稿资料已锁定。可在发布队列查看进度。')
+  noticeEl.innerHTML = s.publish_approval ? notice('这条切片已提交，投稿资料已锁定。可在发布管理查看进度。')
     : s.state === 'dropped' ? notice('这条切片已废弃，无法投稿。', 'warning')
     : stale ? notice('切片版本已变化，请对照当前成片核对恢复的草稿。<button type="button" class="text-button" id="submission-rebase">已核对，继续编辑这些资料</button>', 'warning')
     : !s.final_valid ? notice('当前版本还没有有效成片，可以先保存投稿草稿，再返回工作台生成成片。', 'warning') : '';
@@ -247,7 +252,7 @@ async function runSubmission(view, action) {
     const job = await reviewAPI('/api/actions', {action, target: view.segment.segment_id, revision: view.segment.revision});
     if (!view.current()) return;
     view.segment.active_job = {...job, action};
-    setMessage('submission-feedback', action === 'approve_publish' ? '发布请求已保存，等待后台处理。可在发布队列继续查看。' : '正在生成文案建议…');
+    setMessage('submission-feedback', action === 'approve_publish' ? '发布请求已保存，等待后台处理。可在发布管理继续查看。' : '正在生成文案建议…');
     watchSubmissionJob(view, job.job_id);
   } catch (error) {
     if (action !== 'save') {
@@ -273,7 +278,7 @@ async function watchSubmissionJob(view, id) {
     }
     view.segment.active_job = null;
     if (job.action === 'approve_publish' && job.status === 'done') {
-      location.hash = pageLink('publish', {segment_id: view.segment.segment_id});
+      location.hash = view.afterApproval || pageLink('publish', {segment_id: view.segment.segment_id});
       return;
     }
     if (job.action === 'generate_metadata') {

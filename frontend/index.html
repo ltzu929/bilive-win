@@ -1,104 +1,54 @@
-<!-- AI生成 -->
 <!doctype html>
 <html lang="zh-CN">
   <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#f6f7fb" />
-    <meta name="description" content="Bilive 本机直播录制、切片审核与发布工作台" />
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#282724">
+    <meta name="description" content="Bilive 本机直播录制、切片审核与发布工作台">
     <title>Bilive 工作台</title>
-    <link rel="stylesheet" href="assets/styles.css?v=20261215" />
+    <link rel="icon" href="assets/icons/bilive.svg">
+    <link rel="stylesheet" href="assets/styles.css?v=20261218">
+    <link rel="stylesheet" href="assets/studio.css?v=20261218.1">
+    <link rel="stylesheet" href="assets/workspace.css?v=20261218">
+    <link rel="stylesheet" href="assets/submission.css?v=20261218">
   </head>
   <body>
     <a class="skip-link" href="#main">跳到主要内容</a>
     <div class="app">
-      <aside class="sidebar" id="sidebar">
-        <div class="brand-row"><div class="brand"><span class="brand-mark" aria-hidden="true"></span><span class="brand-copy"><strong>Bilive</strong><small>直播切片工作台</small></span></div><button id="sidebar-toggle" class="icon-button" aria-label="收起侧边栏" title="收起侧边栏" aria-controls="nav" aria-expanded="true"><img class="icon" src="assets/icons/menu-2.svg" alt="" aria-hidden="true" /></button></div>
-        <span class="nav-caption">工作空间</span>
-        <nav class="nav" id="nav" aria-label="工作台导航">
-          <a class="nav-item" data-page="library" href="#/library">
-            <span class="ico"
-              ><img
-                class="icon"
-                src="assets/icons/player-play.svg"
-                alt=""
-                aria-hidden="true"
-            /></span>
-            录播库
-          </a>
-          <a class="nav-item" data-page="live" href="#/live">
-            <span class="ico"
-              ><img
-                class="icon"
-                src="assets/icons/device-tv.svg"
-                alt=""
-                aria-hidden="true"
-            /></span>
-            直播间
-          </a>
-          <a class="nav-item" data-page="blind" href="#/blind">
-            <span class="ico"><img class="icon" src="assets/icons/clipboard-list.svg" alt="" /></span>
-            看点盲测
-          </a>
-          <a class="nav-item" data-page="publish" href="#/publish">
-            <span class="ico"
-              ><img
-                class="icon"
-                src="assets/icons/list-details.svg"
-                alt=""
-                aria-hidden="true"
-            /></span>
-            发布队列
-          </a>
-          <a class="nav-item" data-page="streamer" href="#/streamer">
-            <span class="ico"
-              ><img
-                class="icon"
-                src="assets/icons/user.svg"
-                alt=""
-                aria-hidden="true"
-            /></span>
-            主播档案
-          </a>
-          <a class="nav-item" data-page="recycle" href="#/recycle">
-            <span class="ico"
-              ><img
-                class="icon"
-                src="assets/icons/trash.svg"
-                alt=""
-                aria-hidden="true"
-            /></span>
-            录播回收
-          </a>
-        </nav>
-        <div class="sidebar-foot">
-          <a class="nav-item foot" data-page="settings" href="#/settings">
-            <span class="ico"
-              ><img
-                class="icon"
-                src="assets/icons/settings.svg"
-                alt=""
-                aria-hidden="true"
-            /></span>
-            设置
-          </a>
-          <a class="service-dot unknown" id="service-indicator" role="status" href="#/settings?tab=services">
-            <i></i>正在检测服务
-          </a>
+      <aside class="sidebar">
+        <div class="brand-row">
+          <a class="brand" href="#/home"><img src="assets/icons/bilive.svg" alt="">Bilive</a>
+          <button id="sidebar-toggle" class="icon-button" aria-label="收起侧边栏" aria-controls="nav" aria-expanded="true"><img class="icon" src="assets/icons/fold.svg" alt=""></button>
         </div>
+        <nav id="nav" aria-label="工作台导航">
+          <a class="nav-item" data-page="home" href="#/home" title="首页" aria-label="首页"><img class="icon" src="assets/icons/home.svg" alt=""><span>首页</span></a>
+          <a class="nav-item" data-page="clips" href="#/clips" title="切片库" aria-label="切片库"><img class="icon" src="assets/icons/scissors.svg" alt=""><span>切片库</span></a>
+          <a class="nav-item" data-page="live" href="#/live" title="直播间" aria-label="直播间"><img class="icon" src="assets/icons/broadcast.svg" alt=""><span>直播间</span></a>
+          <a class="nav-item" data-page="library" href="#/library" title="录播库" aria-label="录播库"><img class="icon" src="assets/icons/device-tv.svg" alt=""><span>录播库</span></a>
+          <a class="nav-item" data-page="publish" href="#/publish" title="发布管理" aria-label="发布管理"><img class="icon" src="assets/icons/cloud-upload.svg" alt=""><span>发布管理</span></a>
+          <a class="nav-item" data-page="streamer" href="#/streamer" title="主播档案" aria-label="主播档案"><img class="icon" src="assets/icons/user.svg" alt=""><span>主播档案</span></a>
+        </nav>
+        <section id="recent" aria-label="最近访问"></section>
+        <nav class="sidebar-foot" aria-label="其他功能">
+          <a class="nav-item" data-page="blind" href="#/blind" title="实验室" aria-label="实验室"><img class="icon" src="assets/icons/lab.svg" alt=""><span>实验室</span></a>
+          <a class="nav-item" data-page="recycle" href="#/recycle" title="回收站" aria-label="回收站"><img class="icon" src="assets/icons/trash.svg" alt=""><span>回收站</span></a>
+          <a class="nav-item" data-page="settings" href="#/settings" title="设置" aria-label="设置"><img class="icon" src="assets/icons/settings.svg" alt=""><span>设置</span></a>
+        </nav>
+        <a class="service-dot unknown" id="service-indicator" role="status" href="#/settings?tab=services"><i></i>正在检测服务</a>
       </aside>
-
-      <main class="main" id="main"></main>
+      <main class="main" id="main" tabindex="-1"></main>
     </div>
-    <script src="assets/ui.js?v=20261122"></script>
-    <script src="assets/editorial.js?v=20261121"></script>
-    <script src="assets/subtitle-presets.js?v=20261104"></script>
-    <script src="assets/chat-edit.js?v=20261122"></script>
-    <script src="assets/workbench.js?v=20261122"></script>
-    <script src="assets/pages.js?v=20261215"></script>
-    <script src="assets/cover.js?v=20261122"></script>
-    <script src="assets/submission.js?v=20261122"></script>
-    <script src="assets/blind.js?v=20261215"></script>
-    <script src="assets/app.js?v=20261215"></script>
+    <script src="assets/ui.js?v=20261218"></script>
+    <script src="assets/editorial.js?v=20261218"></script>
+    <script src="assets/subtitle-presets.js?v=20261218"></script>
+    <script src="assets/chat-edit.js?v=20261218"></script>
+    <script src="assets/workbench.js?v=20261218"></script>
+    <script src="assets/pages.js?v=20261218"></script>
+    <script src="assets/cover.js?v=20261218"></script>
+    <script src="assets/submission.js?v=20261218"></script>
+    <script src="assets/blind.js?v=20261218"></script>
+    <script src="assets/studio.js?v=20261218.1"></script>
+    <script src="assets/screening.js?v=20261218"></script>
+    <script src="assets/app.js?v=20261218"></script>
   </body>
 </html>

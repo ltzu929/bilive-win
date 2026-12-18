@@ -61,8 +61,12 @@ function bindPager(prefix, view, total, draw) {
 async function renderPublish() {
   clearTimeout(reviewTimer);
   const current = beginPage("publish");
+  const filter=pageParams().get("tab");
+  if(filter && Object.hasOwn(uploadGroups,filter) && filter!==publicationView.tab) {
+    publicationView.tab=filter;publicationView.offset=0;
+  }
   document.getElementById("main").innerHTML =
-    pageHead("发布队列", "批准后自动执行 · 异常优先处理") +
+    pageHead("发布管理", "批准后自动执行 · 异常优先处理") +
     emptyState("正在读取完整队列…");
   try {
     let lists = await Promise.all(
@@ -97,53 +101,58 @@ async function renderPublish() {
       Math.max(0, Math.ceil(publicationView.items.length / 20) - 1) * 20,
     );
     if (!publicationView.items.some((r) => r.id === publicationView.selected))
-      publicationView.selected = publicationView.items[0]?.id ?? null;
+      publicationView.selected = publicationView.items.find(r => r.stage==="failed")?.id ?? null;
     drawPublish();
   } catch (e) {
-    if (current()) pageError("发布队列", e, renderPublish);
+    if (current()) pageError("发布管理", e, renderPublish);
   }
 }
 function drawPublish() {
   const view = publicationView,
     rows = view.items.slice(view.offset, view.offset + 20),
     row = view.items.find((r) => r.id === view.selected);
-  const progress = (r) =>
-    r.stage === "failed"
-      ? r.remote_filename
-        ? "媒体已上传 · 投稿需核对"
-        : "上传失败"
-      : r.stage === "cancelled"
-        ? "本地任务已停止 · 成片与上传结果保留"
-      : r.stage === "staged"
-        ? "审核成片"
-        : uploadLabels[r.stage];
-  document.getElementById("main").innerHTML =
-    pageHead(
-      "发布队列",
-      "批准后自动执行 · 异常优先处理",
-      `<button class="btn btn-secondary" id="publish-refresh">${icon("refresh")}刷新</button>`,
-    ) +
-    `<div class="master-detail publish-layout"><section class="master-column">${tabsHTML(uploadTabs, view.tab, "data-publish-tab")}<div class="master-scroll card table-wrap"><table class="list publish-table"><thead><tr><th>视频信息</th><th>状态</th><th>最新进度</th><th>操作</th></tr></thead><tbody>${rows.map((r) => `<tr data-publish-row="${r.id}" class="${r.id === view.selected ? "selected" : ""}"><td><div class="video-cell"><div class="thumb" ${r.segment_id ? `data-media-url="${htmlEscape(apiURL("/api/media/final/" + encodeURIComponent(r.segment_id)))}"` : ""}>${mediaPlaceholder("预览不可用")}</div><div><h3>${htmlEscape(r.title || fileName(r.video_path))}</h3><p>${htmlEscape(beijingTime(r.created_at))}</p><small>${r.source_task_id ? "已关联源录播" : "来源未关联"}</small></div></div></td><td><span class="text-${uploadTone(r)}">${htmlEscape(uploadLabels[r.stage] || r.stage)}</span></td><td><div class="stage-progress"><span>${htmlEscape(progress(r))}</span><div class="stage-track" aria-label="${htmlEscape(progress(r))}">${["媒体上传", "投稿", "发布"].map((label, i) => `<span title="${label}" class="${(i === 0 && !!r.remote_filename) || (i === 1 && !!r.bvid) || (i === 2 && r.stage === "published") ? "complete" : ""}"></span>`).join("")}</div></div></td><td><button class="text-button">${r.stage === "published" ? "查看结果" : "查看详情"}</button></td></tr>`).join("") || '<tr><td colspan="4">当前筛选没有记录。</td></tr>'}</tbody></table></div>${pager(view.offset, view.items.length, "publish")}</section><aside class="detail-panel">${row ? publishDetail(row) : emptyState("选择视频查看详情")}</aside></div>`;
-  document.getElementById("publish-refresh").onclick = renderPublish;
-  document.querySelectorAll("[data-publish-tab]").forEach(
-    (b) =>
-      (b.onclick = () => {
-        view.tab = b.dataset.publishTab;
-        history.replaceState(null, '', '#/publish');
-        view.offset = 0;
-        renderPublish();
-      }),
-  );
-  document.querySelectorAll("[data-publish-row]").forEach(
-    (tr) =>
-      (tr.onclick = () => {
-        view.selected = Number(tr.dataset.publishRow);
-        drawPublish();
-      }),
-  );
-  bindPager("publish", view, view.items.length, drawPublish);
-  bindPublishDetail(row);
+  savePageScroll("publish");
+  const progress = r => r.stage==="failed" ? (r.remote_filename ? "媒体已上传，投稿需核对" : "上传失败") :
+    r.stage==="staged" ? "等待人工确认" : r.stage==="published" ? (r.bvid||"投稿完成") :
+    r.stage==="cancelled" ? "本地任务已停止" : r.remote_filename ? "视频已上传" : "等待上传完成";
+  const renderRow = r => {
+    const selected = row===r;
+    const reviewLink=r.stage==="staged" && r.segment_id ? pageLink("review",{segment_id:r.segment_id,from:"publish"}) : "";
+    const title=htmlEscape(r.title||fileName(r.video_path));
+    const thumbnail=r.segment_id&&r.cover_path
+      ? `<img src="${apiURL("/api/segments/"+encodeURIComponent(r.segment_id)+"/cover")}" loading="lazy" alt="">` : "";
+    return `<tr data-publish-row="${r.id}" class="${selected?"selected":""}" aria-expanded="${selected}">
+      <td><div class="video-cell"><div class="thumb" ${!thumbnail && r.segment_id ? `data-media-url="${apiURL("/api/media/final/"+encodeURIComponent(r.segment_id))}"` : ""}>
+        ${mediaPlaceholder("暂无预览")}${thumbnail}</div><div><h3>${title}</h3><p>${beijingTime(r.created_at)}</p></div></div></td>
+      <td>${statusBadge(uploadLabels[r.stage]||r.stage,uploadTone(r))}</td><td>${htmlEscape(progress(r))}</td>
+      <td><div class="queue-action">${reviewLink?`<a class="text-button" href="${reviewLink}">去审核</a>`:""}
+      <button class="icon-button" aria-label="${selected?"收起":"查看"}任务详情">${icon("chevron-right")}</button></div></td></tr>
+      ${selected?`<tr><td colspan="4"><section class="detail-panel queue-detail">${publishDetail(r)}</section></td></tr>`:""}`;
+  };
+  byId("main").innerHTML = pageHead("发布管理","",`<button class="btn" id="publish-refresh">${icon("refresh")}刷新</button>`)
+    + tabsHTML(uploadTabs,view.tab,"data-publish-tab")+
+    `<div class="master-scroll"><table class="list publish-table">
+      <thead><tr><th>作品</th><th>状态</th><th>最新进度</th><th>操作</th></tr></thead>
+      <tbody>${rows.map(renderRow).join("")||'<tr><td colspan="4">当前筛选没有记录。</td></tr>'}</tbody></table></div>
+      ${pager(view.offset,view.items.length,"publish")}`;
+  byId("publish-refresh").onclick=renderPublish;
+  document.querySelectorAll("[data-publish-tab]").forEach(b=>b.onclick=()=>{
+    view.tab=b.dataset.publishTab;
+    view.selected=null;
+    view.offset=0;
+    historyReplaceTab("publish",view.tab);
+    renderPublish();
+  });
+  document.querySelectorAll("[data-publish-row]").forEach(tr=>tr.onclick=e=>{
+    if(e.target.closest("a"))return;
+    const id=Number(tr.dataset.publishRow);
+    view.selected=view.selected===id?null:id;
+    drawPublish();
+    if(view.selected)document.querySelector(".queue-detail")?.scrollIntoView({block:"nearest"});
+  });
+  bindPager("publish",view,view.items.length,()=>{view.selected=null;drawPublish();document.querySelector(".master-scroll").scrollTop=0;});
   restorePageScroll("publish");
+  if(row && document.querySelector(".queue-detail"))bindPublishDetail(row);
   loadVideoThumbnails();
 }
 function publishDetail(r) {
@@ -155,7 +164,7 @@ function publishDetail(r) {
     : null;
   const editLink = r.stage === 'staged' && !r.remote_filename && r.segment_id
     ? `<a class="btn btn-primary btn-block" href="${pageLink('submission', {segment_id: r.segment_id})}">${icon('file-text')}编辑投稿</a>` : '';
-  return `<div class="detail-preview" ${r.segment_id ? `data-media-url="${htmlEscape(apiURL("/api/media/final/" + encodeURIComponent(r.segment_id)))}"` : ""}>${mediaPlaceholder("当前成片预览不可用")}</div><h2>${htmlEscape(r.title || fileName(r.video_path))}</h2><p class="muted">${htmlEscape(beijingTime(r.created_at))}</p><p>${statusBadge(uploadLabels[r.stage] || r.stage, uploadTone(r))}</p>
+  return `${r.stage==="failed" && r.remote_filename?'<p class="text-orange">投稿结果尚未确认，请先核对稿件，避免重复投稿。</p>':""}
     <section class="detail-section"><h3>${icon("player-play")}来源录制</h3>${link ? `<a href="${link}">查看录制源文件</a>` : '<p class="muted">暂无来源关联</p>'}</section>
     <section class="detail-section"><h3>${icon("file-text")}投稿结果</h3>${r.stage === "published" && r.bvid ? `<a class="text-green" target="_blank" rel="noopener" href="https://www.bilibili.com/video/${encodeURIComponent(r.bvid)}">${htmlEscape(r.bvid)} · 查看结果</a>` : `<p class="text-orange">${r.stage === "failed" ? "投稿失败 / 结果需核对" : "尚未确认"}</p>`}${r.last_error ? notice(htmlEscape(uploadErrorText(r)), "warning") : ""}<p class="muted">已尝试 ${Number(r.attempts) || 0} 次${r.next_attempt_at ? ` · 下次尝试 ${beijingTime(r.next_attempt_at)}` : r.stage === "failed" ? " · 自动重试已停止" : ""}</p></section>
     <section class="detail-section"><h3>${icon("cloud-upload")}媒体上传</h3><p class="${r.remote_filename ? "text-green" : "muted"}">${r.remote_filename ? "已完成，上传结果已保留" : "尚未完成"}</p></section>
@@ -236,7 +245,7 @@ function bindPublishDetail(r) {
   };
 }
 
-const liveRooms = { page: 1, size: 20, selected: null, items: [], busy: false };
+const liveRooms = { tab:"all", message:"", page: 1, size: 20, selected: null, items: [], busy: false };
 let roomTimer;
 const roomId = (r) => r.room_info?.room_id;
 const roomName = (r) =>
@@ -255,14 +264,18 @@ async function renderNativeRooms({ background = false } = {}) {
   clearTimeout(reviewTimer);
   if (
     background &&
-    (liveRooms.busy || document.querySelector("dialog[open]"))
+    (liveRooms.busy || document.querySelector("dialog[open], #room-options:popover-open"))
   ) {
     scheduleRoomRefresh();
     return;
   }
   const current = beginPage("live");
-  const controls = document.querySelector(".room-controls");
-  if (controls) liveRooms.controlsOpen = controls.open;
+  if(!background && !document.querySelector(".live-layout")) {
+    liveRooms.link=null;
+    liveRooms.tab="all";
+    liveRooms.message="";
+    if(pageParams().has("room"))liveRooms.page=1;
+  }
   if (!background && !document.querySelector('.live-layout')) {
     document.getElementById("main").innerHTML =
       pageHead("直播间", "实时监控直播状态与录制任务") +
@@ -276,6 +289,7 @@ async function renderNativeRooms({ background = false } = {}) {
     const changed =
       JSON.stringify(liveRooms.items) !== JSON.stringify(data.items);
     liveRooms.items = data.items;
+    if(!background || changed)indexRooms(data.items);
     const link = pageParams().get("room");
     if (link !== liveRooms.link) {
       liveRooms.link = link;
@@ -284,7 +298,10 @@ async function renderNativeRooms({ background = false } = {}) {
     }
     if (!data.items.some((r) => roomId(r) === liveRooms.selected))
       liveRooms.selected = roomId(data.items[0] || {});
-    if (!background || changed) drawNativeRooms();
+    if (!background || changed) {
+      if(background)liveRooms.message="";
+      drawNativeRooms();
+    }
     else pageScroll.delete("live"); // Unchanged DOM already has the latest scroll position.
     document
       .querySelector("[data-live-clock]")
@@ -334,130 +351,133 @@ function bindRoomCovers() {
     if (img.complete) img.naturalWidth ? show() : fail();
   });
 }
+function roomState(r) {
+  const s=r.task_status||{};
+  if(s.running_status==="recording") return ["录制中",recordedTime(s.rec_elapsed),"orange"];
+  const live=r.room_info?.live_status;
+  const mode = !s.monitor_enabled ? (s.recorder_enabled ? "监测已关":"监测与录制已关") : s.recorder_enabled ? "等待开播" : "仅监测";
+  return [live===1?"直播中":live==null?"状态未知":"未开播",
+    ["remuxing","injecting"].includes(s.running_status)?recordingLabels[s.running_status]:mode,live===1?"green":"muted"];
+}
+
 function drawNativeRooms() {
-  const view = liveRooms,
-    row = view.items.find((r) => roomId(r) === view.selected);
-  // Keep decoded images across status refreshes and row selection.
-  const covers = new Map();
-  document.querySelectorAll('.live-room-cover').forEach((img) => {
-    const source = img.getAttribute('src');
-    if (!covers.has(source)) covers.set(source, []);
-    covers.get(source).push(img);
-  });
-  // Row selection has no API read; capture the panes before replacing their DOM.
-  if (document.getElementById("main").querySelector(".master-scroll"))
-    savePageScroll("live");
-  document.getElementById("main").innerHTML =
-    pageHead(
-      "直播间",
-      `本页 ${view.items.length} 个直播间 · ${view.items.filter(r => r.room_info?.live_status === 1).length} 个直播中 · ${view.items.filter(r => r.task_status?.running_status === "recording").length} 个正在录制`,
-      `<button id="rooms-refresh" class="icon-button" aria-label="刷新">${icon("refresh")}</button><button class="btn btn-primary" data-dialog="room-dialog">添加直播间</button>`,
-    ) +
-    `<div class="master-detail live-layout"><section class="master-column"><div class="master-scroll card table-wrap"><table class="list live-table"><colgroup><col><col class="room-state-col"><col class="record-state-col"><col class="record-duration-col"><col class="room-action-col"></colgroup><thead><tr><th>主播/直播间</th><th>直播状态</th><th>录制状态</th><th>已录时长</th><th>操作</th></tr></thead><tbody>${
-      view.items
-        .map((r) => {
-          const info = r.room_info || {},
-            s = r.task_status || {},
-            live = info.live_status === 1;
-          return `<tr data-room-select="${roomId(r)}" class="${roomId(r) === view.selected ? "selected" : ""}"><td><div class="video-cell"><div class="thumb">${roomCoverHTML(r)}</div><div><h3 title="${htmlEscape(roomName(r))}">${htmlEscape(roomName(r))}</h3><p title="${htmlEscape(info.title || "暂无直播标题")}">${htmlEscape(info.title || "暂无直播标题")}</p><small title="房间 ${roomId(r)}">房间 ${roomId(r)}</small></div></div></td><td><span class="live-state ${live ? "text-red" : "muted"}"><i></i>${live ? "直播中" : info.live_status == null ? "状态未知" : "未开播"}</span></td><td>${statusBadge(!s.monitor_enabled && !s.recorder_enabled ? "监测与录制已关" : !s.recorder_enabled ? "仅监测" : !s.monitor_enabled && s.running_status !== "recording" ? "监测已关" : recordingLabels[s.running_status] || "状态未知", s.running_status === "recording" && s.recorder_enabled ? "blue" : "muted")}</td><td class="num">${recordedTime(s.rec_elapsed)}</td><td><button class="text-button">查看</button></td></tr>`;
-        })
-        .join("") ||
-      '<tr><td colspan="5">录制器当前没有加载直播间。可刷新列表；若已有房间配置，请检查录制器启动是否成功。</td></tr>'
-    }</tbody></table></div><div class="pagination"><span>第 ${view.page} 页</span><div class="pager-buttons"><button id="rooms-prev" class="icon-button" aria-label="上一页" ${view.page === 1 ? "disabled" : ""}>${icon("chevron-left")}</button><button id="rooms-next" class="icon-button" aria-label="下一页" ${view.items.length < view.size ? "disabled" : ""}>${icon("chevron-right")}</button></div></div><p class="hint bottom-hint">${icon("info-circle")}关闭网页不影响后台录制，录制任务将继续在后台进行。</p></section><aside class="detail-panel">${row ? liveDetail(row) : emptyState("选择直播间查看详情")}<p id="room-message" role="status"></p></aside></div>` +
-    dialogHTML(
-      "room-dialog",
-      "添加直播间",
-      `<label class="field">房间号<input id="room-add-id" type="number" min="1" step="1" aria-label="新增房间号" placeholder="输入 B 站直播间号"></label><p id="room-dialog-message" role="status"></p><div class="dialog-actions"><button class="btn btn-secondary" data-close-dialog>取消</button><button id="room-add" class="btn btn-primary">添加直播间</button></div>`,
-    );
-  restorePageScroll("live");
-  document.querySelectorAll('.live-room-cover').forEach((img) => {
-    const previous = covers.get(img.getAttribute('src'))?.shift();
-    if (previous) img.replaceWith(previous);
+  const view=liveRooms, main=byId("main");
+  const rooms=view.items.filter(r=>view.tab==="all"||(view.tab==="live"?r.room_info?.live_status===1:r.room_info?.live_status===0));
+  const row=rooms.find(r=>roomId(r)===view.selected)||rooms[0];
+  view.selected=row && roomId(row);
+  const covers=[...main.querySelectorAll(".live-room-cover.loaded")];
+  const focused=main.contains(document.activeElement)?document.activeElement:null;
+  const scroll=main.querySelector(".master-scroll")?.scrollTop;
+  const detailScroll=main.querySelector(".detail-panel")?.scrollTop;
+  main.innerHTML=pageHead("直播间",
+    `${view.items.length} 个直播间，${view.items.filter(r=>r.task_status?.running_status==="recording").length} 个正在录制`,
+    `<button id="rooms-refresh" class="icon-button" aria-label="刷新">${icon("refresh")}</button><button class="btn btn-primary" data-dialog="room-dialog">${icon("plus")}添加直播间</button>`)+
+    `<div class="master-detail live-layout"><section class="master-column">
+      ${tabsHTML([["all","全部"],["live","直播中"],["offline","未开播"]],view.tab,"data-live-tab")}
+      <div class="master-scroll">${rooms.map(r=>{
+        const [status,desc,tone]=roomState(r);
+        return `<button class="room-row" data-room="${roomId(r)}" aria-pressed="${r===row}">
+          <span class="room-avatar">${roomCoverHTML(r)}</span><span><strong>${htmlEscape(roomName(r))}</strong><small>房间 ${roomId(r)}</small></span>
+          <span class="room-state"><span class="badge ${tone}">${status}</span><small>${desc}</small></span></button>`;
+      }).join("")||emptyState("没有符合条件的直播间")}</div>
+      <div class="pagination" ${view.page===1 && view.items.length<view.size?"hidden":""}><button class="btn" id="rooms-prev" ${view.page===1?"disabled":""}>上一页</button>第 ${view.page} 页<button class="btn" id="rooms-next" ${view.items.length<view.size?"disabled":""}>下一页</button></div>
+      <p class="hint bottom-hint">${icon("info-circle")}关闭页面后，录制会继续。</p></section>
+      <aside class="detail-panel">${row?liveDetail(row):emptyState("请选择直播间")}<p id="room-message" role="status">${htmlEscape(view.message)}</p></aside></div>`+
+    dialogHTML("room-dialog","添加直播间",`<form id="add-room"><label class="field">B 站房间号<input id="room-add-id" type="number" min="1" step="1" required placeholder="输入房间号"></label><p id="room-dialog-message" role="status"></p>
+      <div class="dialog-actions"><button type="button" class="btn" data-close-dialog>取消</button><button class="btn btn-primary" id="room-add">添加直播间</button></div></form>`)+
+    dialogHTML("room-confirm","",'<p id="room-impact"></p><div class="dialog-actions"><button class="btn" data-close-dialog autofocus>取消</button><button class="btn btn-primary" id="room-apply"></button></div>');
+  main.querySelector(".master-scroll").scrollTop=scroll||0;
+  main.querySelector(".detail-panel").scrollTop=detailScroll||0;
+  main.querySelectorAll(".live-room-cover").forEach(img=>{
+    const i=covers.findIndex(prev=>prev.src===img.src);
+    if(i>=0)img.replaceWith(covers.splice(i,1)[0]);
   });
   bindRoomCovers();
   bindDialogs();
-  document.querySelector(".room-controls")?.addEventListener("toggle", (e) => {
-    view.controlsOpen = e.currentTarget.open;
+  main.querySelectorAll("[data-live-tab]").forEach(b=>b.onclick=()=>{
+    view.tab=b.dataset.liveTab;
+    drawNativeRooms();
+    main.querySelector(".tab.active").focus();
   });
-  document.getElementById("rooms-refresh").onclick = renderNativeRooms;
-  document.getElementById("rooms-prev").onclick = () => {
-    view.page--;
-    renderNativeRooms();
+  main.querySelectorAll("[data-room]").forEach(b=>b.onclick=()=>{
+    view.selected=Number(b.dataset.room);
+    view.message="";
+    rememberRoom(view.selected,roomNames.get(b.dataset.room));
+    drawNativeRooms();
+  });
+  if(focused?.dataset.room)main.querySelector(`[data-room="${focused.dataset.room}"]`)?.focus({preventScroll:true});
+  else if(focused?.id)byId(focused.id)?.focus({preventScroll:true});
+  byId("rooms-refresh").onclick=()=>renderNativeRooms();
+  byId("rooms-prev").onclick=()=>{view.page--;renderNativeRooms()};
+  byId("rooms-next").onclick=()=>{view.page++;renderNativeRooms()};
+  byId("add-room").onsubmit=e=>{
+    e.preventDefault();
+    controlRoom(Number(byId("room-add-id").value),"add");
   };
-  document.getElementById("rooms-next").onclick = () => {
-    view.page++;
-    renderNativeRooms();
-  };
-  document.querySelectorAll("[data-room-select]").forEach(
-    (tr) =>
-      (tr.onclick = () => {
-        view.selected = Number(tr.dataset.roomSelect);
-        drawNativeRooms();
-      }),
-  );
-  const control = async (id, action, b) => {
-    if (liveRooms.busy) return;
-    liveRooms.busy = true;
-    setMessage(
-      action === "add" ? "room-dialog-message" : "room-message",
-      "正在提交…",
-    );
-    clearTimeout(roomTimer);
-    ++pageEpoch;
-    if (b) b.disabled = true;
-    try {
-      if (!Number.isInteger(Number(id)) || Number(id) <= 0)
-        throw new Error("请输入有效的数字房间号");
-      await reviewAPI(`/api/rooms/${id}/${action}`, {});
-      if (pageKey() !== "live") return;
-      await renderNativeRooms();
-      setMessage("room-message", "操作已提交，状态以录制器返回结果为准。");
-    } catch (e) {
-      if (b?.isConnected) b.disabled = false;
-      setMessage(
-        action === "add" ? "room-dialog-message" : "room-message",
-        `操作失败：${e.message}`,
-      );
-    } finally {
-      liveRooms.busy = false;
-      if (pageKey() === "live") scheduleRoomRefresh();
-    }
-  };
-  document.getElementById("room-add").onclick = (e) =>
-    control(
-      document.getElementById("room-add-id").value,
-      "add",
-      e.currentTarget,
-    );
-  document.querySelectorAll("[data-room-action]").forEach(
-    (b) =>
-      (b.onclick = () => {
-        if (
-          b.dataset.roomAction === "remove" &&
-          !confirm("移除这个房间的录制配置？历史录播文件会保留。")
-        )
-          return;
-        control(view.selected, b.dataset.roomAction, b);
-      }),
-  );
+  if(!row)return;
+  const more=byId("room-more");
+  more.setAttribute("popovertarget","room-options");
+  main.querySelectorAll("[data-room-action]").forEach(b=>b.onclick=()=>{
+    byId("room-options").hidePopover();
+    const action=b.dataset.roomAction;
+    const impact={
+      disable:`${row.task_status.running_status==="recording"?"当前录制将结束。":""}之后开播也不会自动录制，直到你重新开启。监测设置保持不变。`,
+      remove:"将移除这个房间的录制配置，历史录播文件会保留。",
+      monitor_stop:"停止监测会断开弹幕连接。录制设置保持不变。",
+    }[action];
+    if(!impact)return controlRoom(roomId(row),action);
+    const dialog=byId("room-confirm");
+    dialog.querySelector("h2").textContent=`${roomName(row)} · ${b.textContent.trim()}？`;
+    setMessage("room-impact",impact);
+    setMessage("room-apply",b.textContent.trim());
+    byId("room-apply").onclick=()=>{dialog.close();controlRoom(roomId(row),action)};
+    dialog.showModal();
+  });
+}
+async function controlRoom(id,action){
+  if(liveRooms.busy)return;
+  const target=action==="add"?"room-dialog-message":"room-message";
+  if(!Number.isSafeInteger(id)||id<1)return setMessage(target,"请输入有效的房间号");
+  liveRooms.busy=true;
+  const current=beginPage("live");
+  clearTimeout(roomTimer);
+  const controls=document.querySelectorAll(".page-live button:not([data-close-dialog])");
+  controls.forEach(b=>{if(!b.disabled){b.disabled=true;b.dataset.pending="true"}});
+  setMessage(target,"正在提交…");
+  try {
+    await reviewAPI(`/api/rooms/${id}/${action}`,{});
+    if(!current())return;
+    liveRooms.message="操作已提交，状态以录制器返回结果为准。";
+    if(action==="add"){liveRooms.selected=id;liveRooms.tab="all"}
+    await renderNativeRooms();
+  }catch(e){
+    if(current())setMessage(byId("room-dialog")?.open?target:"room-message",`操作失败：${e.message}`);
+  }finally{
+    liveRooms.busy=false;
+    controls.forEach(b=>{if(b.dataset.pending){b.disabled=false;delete b.dataset.pending}});
+    if(pageKey()==="live")scheduleRoomRefresh();
+  }
 }
 function liveDetail(r) {
-  const s = r.task_status || {},
-    id = roomId(r);
-  return `<div class="detail-preview">${roomCoverHTML(r)}${r.room_info?.live_status === 1 ? '<span class="live-overlay">直播中</span>' : ""}</div><h2>${htmlEscape(roomName(r))} · ${htmlEscape(r.room_info?.title || "暂无标题")}</h2><div class="detail-summary">${detailRow("当前文件", "暂无文件名数据")}${detailRow("已写入大小", bytesLabel(s.rec_total))}${detailRow("已录时长", recordedTime(s.rec_elapsed))}${detailRow("已收弹幕", s.danmu_total)}<div class="detail-row"><span>当前时间</span><strong data-live-clock>${htmlEscape(beijingTime(Date.now() / 1000))}</strong></div></div><section class="detail-section"><a class="detail-link" href="${pageLink("library", { room: id })}">${icon("player-play")}查看该主播录播${icon("chevron-right")}</a><a class="detail-link" href="${pageLink("streamer", { room: id })}">${icon("user")}主播档案${icon("chevron-right")}</a></section><section class="detail-section"><h3>最近事件</h3><p class="muted">暂无事件数据</p></section><details class="room-controls" ${liveRooms.controlsOpen ? "open" : ""}><summary>录制控制</summary><div class="action-row">${[
-    ...(!s.monitor_enabled || !s.recorder_enabled ? [["start", "开启监测并录制"]] : []),
-    ["monitor_start", "仅启动监测"],
-    ["monitor_stop", "停止监测"],
-    ["enable", "启用录制"],
-    ["disable", "暂停录制"],
-    ["cut", "分割当前录制"],
-    ["remove", "移除房间配置"],
-  ]
-    .map(
-      ([action, label]) =>
-        `<button class="btn btn-secondary btn-sm" data-room-action="${action}">${label}</button>`,
-    )
-    .join("")}</div></details>`;
+  const s=r.task_status||{}, id=roomId(r);
+  const recording=s.running_status==="recording";
+  const primary=!s.monitor_enabled&&!s.recorder_enabled?["start","开启监测并录制"]:
+    s.recorder_enabled?["disable",recording?"关闭录制":"关闭自动录制"]:["enable","开启录制"];
+  const options=[
+    ...(!s.monitor_enabled||!s.recorder_enabled?[["start","开启监测并录制"]]:[]),
+    s.monitor_enabled?["monitor_stop","停止监测"]:["monitor_start","启动监测"],
+    s.recorder_enabled?["disable","关闭录制"]:["enable","仅开启录制"],
+    ...(recording?[["cut","分割当前录制"]]:[]),["remove","移除房间配置"],
+  ].filter(([key])=>key!==primary[0]);
+  return `<div class="detail-preview">${roomCoverHTML(r)}${r.room_info?.live_status===1?'<span class="live-overlay">直播中</span>':""}</div>
+    <div class="room-heading"><h2>${htmlEscape(roomName(r))}</h2>
+      <button id="room-primary" class="btn" data-room-action="${primary[0]}"><i></i>${primary[1]}</button>
+      <button class="icon-button" id="room-more" aria-label="更多操作" aria-controls="room-options">${icon("dots")}</button>
+      <div popover id="room-options">${options.map(([key,label])=>`<button data-room-action="${key}">${label}</button>`).join("")}</div></div>
+    <p class="muted">${htmlEscape(r.room_info?.title||"暂无直播标题")}</p>
+    <div class="detail-summary">${detailRow("已录时长",recordedTime(s.rec_elapsed))}${detailRow("已写入",bytesLabel(s.rec_total))}${detailRow("已收弹幕",Number.isFinite(s.danmu_total)?s.danmu_total.toLocaleString()+" 条":"—")}</div>
+    <div class="room-links"><a href="${pageLink("library",{room:id})}">${icon("device-tv")}查看录播</a>
+    <a href="${pageLink("streamer",{room:id})}">${icon("user")}主播档案</a></div>`;
 }
 
 const recycleView = { tab: "expired", offset: 0, selected: null, items: [] };
@@ -477,14 +497,16 @@ async function renderSourceRecycle() {
   clearTimeout(reviewTimer);
   const current = beginPage("recycle");
   document.getElementById("main").innerHTML =
-    pageHead("录播回收") + emptyState("正在读取完整回收记录…");
+    pageHead("回收站") + '<p id="retention-progress" class="muted" role="status">正在核对到期时间与回收记录…</p>';
   try {
-    const items = await readAllPages("/api/lifecycle", current);
+    const items = await readAllPages("/api/lifecycle", current,(count,total)=>{
+      setMessage("retention-progress",`正在核对 ${count} / ${total} 条录播记录…`);
+    });
     if (!current()) return;
     recycleView.items = items;
     drawRecycle();
   } catch (e) {
-    if (current()) pageError("录播回收", e, renderSourceRecycle);
+    if (current()) pageError("回收站", e, renderSourceRecycle);
   }
 }
 function drawRecycle() {
@@ -504,65 +526,57 @@ function drawRecycle() {
     view.offset,
     Math.max(0, Math.ceil(items.length / 20) - 1) * 20,
   );
-  if (!items.some((r) => r.task_id === view.selected))
-    view.selected = items[0]?.task_id;
-  const row = items.find((r) => r.task_id === view.selected);
-  document.getElementById("main").innerHTML =
-    pageHead(
-      "录播回收",
-      "源录播按期限处理，成片单独保护。",
-      `<span class="muted">当前时间 ${beijingTime(now)}（北京时间）</span><button id="recycle-refresh" class="icon-button" aria-label="刷新">${icon("refresh")}</button>`,
-    ) +
-    '<p class="retention-subtitle">期限与自动清理开关在设置页调整；活跃任务和手动保留的录播受保护。</p>' +
-    tabsHTML(
-      [
-        ["upcoming", "即将到期"],
-        ["expired", "已到期"],
-        ["history", "回收记录"],
-        ["retained", "手动保留"],
-        ["all", "全部源录播"],
-      ],
-      view.tab,
-      "data-recycle-tab",
-    ) +
-    `<div class="master-detail recycle-layout"><section class="master-column"><div class="master-scroll card table-wrap"><table class="list"><thead><tr><th>场次</th><th>到期时间</th><th>审核情况</th><th>回收状态</th></tr></thead><tbody>${
-      items
-        .slice(view.offset, view.offset + 20)
-        .map(
-          (r) =>
-            `<tr data-lifecycle-row="${htmlEscape(r.task_id)}" class="${view.selected === r.task_id ? "selected" : ""}"><td><button class="row-title text-button">${htmlEscape(sourceTitle(r.source_relpath))}</button></td><td>${beijingTime(r.deadline)}</td><td><span class="${r.review_result ? "text-green" : "text-orange"}">${htmlEscape(r.review_result ? "已复核" : reviewLabels[r.review_state] || r.review_state)}</span></td><td><span class="${r.trash_status === "done" ? "text-green" : ["failed", "blocked"].includes(r.trash_status) ? "text-red" : "text-blue"}">${htmlEscape(trashLabels[r.trash_status] || "未排队")}</span></td></tr>`,
-        )
-        .join("") || '<tr><td colspan="4">当前筛选没有记录。</td></tr>'
-    }</tbody></table></div>${pager(view.offset, items.length, "recycle")}</section><aside class="detail-panel card recycle-detail">${row ? recycleDetail(row, now) : emptyState("选择场次查看回收范围")}</aside></div>`;
+  const rows=items.slice(view.offset,view.offset+20);
+  const row=rows.find(r=>r.task_id===view.selected);
+  const renderRow=r=>{
+    const meta=recordingMeta(r),selected=r===row;
+    return `<tr data-lifecycle-row="${htmlEscape(r.task_id)}" class="${selected?"selected":""}" aria-expanded="${selected}">
+      <td><div class="creator" title="${htmlEscape(meta.name)}">${avatar(meta.room,meta.upName)}<div><strong>${htmlEscape(meta.upName)}</strong>
+        <small>${htmlEscape(meta.date?meta.date+" "+meta.time:meta.name)}</small></div></div></td>
+      <td>${r.deadline==null?"未设置":beijingTime(r.deadline)}</td>
+      <td>${htmlEscape(r.review_result?"已复核":reviewLabels[r.review_state]||r.review_state)}</td>
+      <td>${htmlEscape(trashLabels[r.trash_status]||"未排队")}</td>
+      <td><div class="queue-action">${r.trash_status!=="done"?`<button class="btn btn-sm" data-retain>${r.manual_keep?"取消保留":"保留录播"}</button>`:""}
+      <button class="icon-button" aria-label="查看回收详情">${icon("chevron-right")}</button></div></td></tr>
+      ${selected?`<tr><td colspan="5"><section class="recycle-detail">${recycleDetail(r,now)}</section></td></tr>`:""}`;
+  };
+  savePageScroll("recycle");
+  byId("main").innerHTML = pageHead("回收站","回收源录播和中间文件，保留成片与投稿资料。",
+    `<button id="recycle-refresh" class="icon-button" aria-label="刷新">${icon("refresh")}</button><a href="#/settings?tab=paths">${icon("settings")} 清理设置</a>`)
+    + tabsHTML([["upcoming","即将到期"],["expired","已到期"],["retained","手动保留"],["history","回收记录"],["all","全部源录播"]],view.tab,"data-recycle-tab")+
+    `<p id="retain-error" role="status"></p><div class="master-scroll recycle-layout"><table class="list"><thead><tr><th>录播场次</th><th>到期时间（北京时间）</th><th>审核状态</th><th>回收状态</th><th>操作</th></tr></thead>
+    <tbody>${rows.map(renderRow).join("")||'<tr><td colspan="5">当前筛选没有记录。</td></tr>'}</tbody></table>
+    <div class="retention-note"><h2>回收范围</h2><p>源视频、弹幕和候选中间文件会移入系统回收站。活跃任务与手动保留的录播会跳过自动清理。</p>
+    <p>最终成片、投稿资料与独立审核记录会保留。</p></div></div>${pager(view.offset,items.length,"recycle")}`;
   restorePageScroll("recycle");
-  document.getElementById("recycle-refresh").onclick = renderSourceRecycle;
-  document.querySelectorAll("[data-recycle-tab]").forEach(
-    (b) =>
-      (b.onclick = () => {
-        view.tab = b.dataset.recycleTab;
-        view.offset = 0;
-        drawRecycle();
-      }),
-  );
-  document.querySelectorAll("[data-lifecycle-row]").forEach(
-    (tr) =>
-      (tr.onclick = () => {
-        view.selected = tr.dataset.lifecycleRow;
-        drawRecycle();
-      }),
-  );
-  bindPager("recycle", view, items.length, drawRecycle);
-  const b = document.getElementById("recycle-retry");
-  if (row && row.trash_status !== 'done') {
-    document.querySelector('.recycle-detail').insertAdjacentHTML('afterbegin', `<button id="recording-retain" class="btn btn-secondary">${row.manual_keep ? '取消手动保留' : '保留此录播'}</button><p class="hint">${row.manual_keep ? '本场录播跳过自动清理。' : row.cleanup_enabled ? '自动清理已开启。' : '自动清理已关闭。'}${row.cleanup_reason === 'published' ? '期限按最后一个保留片段发布成功时间计算。' : ''}</p>`);
-    document.getElementById('recording-retain').onclick = async event => {
-      event.target.disabled = true;
-      try {
-        await reviewAPI(`/api/recordings/${row.task_id}/retain`, {keep:!row.manual_keep});
-        await renderSourceRecycle();
-      } catch (error) { setMessage('recycle-message', `保留设置失败：${error.message}`); event.target.disabled = false; }
-    };
-  }
+  byId("recycle-refresh").onclick=renderSourceRecycle;
+  document.querySelectorAll("[data-recycle-tab]").forEach(b=>b.onclick=()=>{
+    view.tab=b.dataset.recycleTab;
+    view.offset=0;
+    view.selected=null;
+    drawRecycle();
+    document.querySelector(".recycle-layout").scrollTop=0;
+  });
+  document.querySelectorAll("[data-lifecycle-row]").forEach((tr,i)=>tr.onclick=async e=>{
+    const r=rows[i];
+    const retain=e.target.closest("[data-retain]");
+    if(!retain){
+      view.selected=r===row?null:r.task_id;
+      drawRecycle();
+      if(view.selected)document.querySelector(".recycle-detail")?.scrollIntoView({block:"nearest"});
+      return;
+    }
+    retain.disabled=true;
+    try{
+      const data=await reviewAPI(`/api/recordings/${r.task_id}/retain`,{keep:!r.manual_keep});
+      Object.assign(r,data.record);
+      if(pageKey()==="recycle")drawRecycle();
+    }catch(error){
+      if(retain.isConnected){setMessage("retain-error",`保留设置失败：${error.message}`);retain.disabled=false;}
+    }
+  });
+  bindPager("recycle",view,items.length,()=>{view.selected=null;drawRecycle();document.querySelector(".recycle-layout").scrollTop=0});
+  const b=byId("recycle-retry");
   if (b)
     b.onclick = async () => {
       b.disabled = true;
@@ -591,11 +605,10 @@ function recycleDetail(r, now) {
 }
 
 const settingsView = {
-  tab: "processing",
+  tab: "services",
   services: null,
   config: null,
   waiting: null,
-  index: null,
   subtitleDraft: null,
   automationDraft: null,
   configDraft: {},
@@ -618,14 +631,13 @@ async function renderRuntimeSettings() {
   document.getElementById("main").innerHTML =
     pageHead("设置与服务状态") + emptyState("正在探测本机服务…");
   try {
-    const [services, config, waiting, index] = await Promise.all([
+    const [services, config, waiting] = await Promise.all([
       reviewAPI("/api/services"),
       reviewAPI("/api/config/summary"),
       reviewAPI("/api/uploads?stage=staged&limit=1").catch(() => null),
-      reviewAPI("/api/eagle/source-recordings").catch(() => null),
     ]);
     if (!current()) return;
-    Object.assign(settingsView, { services, config, waiting, index });
+    Object.assign(settingsView, { services, config, waiting });
     drawSettings();
     updateServiceIndicator();
   } catch (e) {
@@ -885,7 +897,7 @@ function drawSettings() {
     services = view.services;
   let body;
   if (view.tab === "services")
-    body = `<div class="settings-top"><section class="card card-pad"><h2>本机服务</h2><p>${[services.recorder?.state, services.workbench?.state].every(state => ["ok", "running", "idle"].includes(state)) ? "录制服务与工作台正常" : "部分服务不可用，请展开检查"} · ${services.worker?.busy ? "后台有任务正在处理" : "处理服务按需启动"}</p><details><summary>服务详情与手动控制</summary>${[
+    body = `<div class="settings-top"><section class="card card-pad"><h2>本机服务</h2><p>${[services.recorder?.state, services.workbench?.state].every(state => ["ok", "running", "idle"].includes(state)) ? "录制服务与工作台正常" : "部分服务不可用，请展开检查"} · ${services.worker?.busy ? "后台有任务正在处理" : "处理服务按需启动"}</p><div class="service-list">${[
       ["recorder", "录制服务", "video", "录制任务与浏览器独立运行"],
       ["workbench", "工作台", "device-desktop", "界面服务"],
       ["worker", "处理 Worker", "settings", "有任务时按需启动"],
@@ -910,7 +922,7 @@ function drawSettings() {
       })
       .join(
         "",
-      )}<details class="secondary-controls"><summary>其他服务控制 / 依赖诊断</summary><div class="action-row"><button class="btn btn-secondary" data-runtime-path="/api/uploader/start">启动上传消费者</button><button class="btn btn-secondary" data-runtime-path="/api/uploader/stop">停止上传消费者</button></div><p class="muted">停止会等待当前操作完成，剩余任务留在队列。</p><h3>ASR 本地依赖</h3><p>设备可见和模型缓存不等于推理成功。</p><pre>${htmlEscape(JSON.stringify({ asr: c.asr, diagnostics: c.diagnostics }, null, 2))}</pre></details></details></section><section class="card card-pad task-overview"><h2>任务概况</h2><div class="overview-row">${icon("file-text")}<span>待处理任务</span><strong class="big-num">—</strong></div><p class="muted">${services.worker?.busy ? "当前有持久任务" : "当前未检测到持久任务"} · 总数未提供</p><div class="overview-row">${icon("clock")}<span>等待发布确认</span><strong class="big-num">${view.waiting?.total ?? "—"}</strong></div><hr><p class="hint">${icon("info-circle")}网页关闭不影响后台任务，本机服务将继续在后台独立运行。</p></section></div>`;
+      )}<details class="secondary-controls"><summary>其他服务控制 / 依赖诊断</summary><div class="action-row"><button class="btn btn-secondary" data-runtime-path="/api/uploader/start">启动上传消费者</button><button class="btn btn-secondary" data-runtime-path="/api/uploader/stop">停止上传消费者</button></div><p class="muted">停止会等待当前操作完成，剩余任务留在队列。</p><h3>ASR 本地依赖</h3><p>设备可见和模型缓存不等于推理成功。</p><pre>${htmlEscape(JSON.stringify({ asr: c.asr, diagnostics: c.diagnostics }, null, 2))}</pre></details></div></section><section class="card card-pad task-overview"><h2>任务概况</h2><div class="overview-row">${icon("file-text")}<span>待处理任务</span><strong class="big-num">—</strong></div><p class="muted">${services.worker?.busy ? "当前有持久任务" : "当前未检测到持久任务"} · 总数未提供</p><div class="overview-row">${icon("clock")}<span>等待发布确认</span><strong class="big-num">${view.waiting?.total ?? "—"}</strong></div><hr><p class="hint">${icon("info-circle")}网页关闭不影响后台任务，本机服务将继续在后台独立运行。</p></section></div>`;
   else if (view.tab === "processing")
     body =
       `<section class="card card-pad"><h2>录播切片方式</h2><form id="analysis-automation-form"><label><input id="analysis-auto-start" type="checkbox" ${(view.automationDraft ?? s.analysis?.auto_start) === true ? "checked" : ""}> 录制结束后自动 AI 切片</label><p class="muted">默认关闭。开发期间由你在录播库选择场次，再点击“AI 分析本场录播”。</p><p class="hint">开启并保存后，新完成的录播会自动将候选视频发送给 AI 分析并生成待审核片段。发布仍需人工确认。</p><div class="action-row"><button id="analysis-automation-save" class="btn btn-primary" type="submit">保存切片设置</button><span id="analysis-automation-message" role="status">${s.analysis?.auto_start === true ? "当前已开启自动切片" : "当前已关闭自动切片"}</span></div><p class="hint">关闭会取消尚未开始的自动分析；已经开始的分析完成当前任务。保存立即生效，已有录播不会补发。</p></form></section>`;
@@ -919,7 +931,7 @@ function drawSettings() {
       notice("自动清理仅回收源录播与中间素材，成片与审核记录保留。活跃任务和手动保留的录播受保护。移入 Windows 回收站后仍需清空回收站才能释放空间。") +
       '<a class="btn btn-secondary" href="#/recycle">查看到期与回收记录</a>';
   else if (view.tab === "publish")
-    body = `<section class="card card-pad"><h2>投稿账号</h2><p>${c.diagnostics.cookie_configured ? "凭据已配置 · 登录有效性尚未检查" : "尚未配置投稿凭据"}</p><p class="muted">成片阶段确认标题、简介与标签，批准后进入发布队列。</p></section>` +
+    body = `<section class="card card-pad"><h2>投稿账号</h2><p>${c.diagnostics.cookie_configured ? "凭据已配置 · 登录有效性尚未检查" : "尚未配置投稿凭据"}</p><p class="muted">成片阶段确认标题、简介与标签，批准后进入发布管理。</p></section>` +
       editableConfigSection("全局发布默认值", "publication") +
       '<p class="hint">标题模板支持 {title}、{streamer}、{room}、{date}。空分区继承上传默认分区。单条成片修改不会覆盖默认值。</p><a class="btn btn-secondary" href="#/streamer">编辑主播发布默认值</a>';
   else if (view.tab === "advanced")
@@ -930,7 +942,7 @@ function drawSettings() {
   document.getElementById("main").innerHTML =
     pageHead(
       "设置",
-      "分区调整 · 统一保存",
+      "",
       `<button class="icon-button" id="runtime-refresh" aria-label="刷新">${icon("refresh")}</button>`,
     ) +
     '<div class="settings-layout">' + tabsHTML(settingsTabs, view.tab, "data-settings-tab") +
@@ -958,6 +970,7 @@ function drawSettings() {
     (b) =>
       (b.onclick = () => {
         view.tab = b.dataset.settingsTab || b.dataset.settingsJump;
+        historyReplaceTab("settings",view.tab);
         drawSettings();
       }),
   );

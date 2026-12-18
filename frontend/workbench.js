@@ -13,7 +13,7 @@ const review = {
   savingSubtitles: false,
   rangeUnsaved: false,
   largePlayer: false,
-  pickerCollapsed: false,
+  pickerCollapsed: true,
 };
 const recordingPicker = { query: "", up: "", from: "", to: "", group: "date", sort: "newest", offset: 0, scrollTop: 0 };
 function captureRecordingPickerScroll() {
@@ -378,6 +378,10 @@ async function renderManualWorkbench() {
     const all = await readAllPages("/api/recordings", current);
     if (!current()) return;
     const ordered = sortedRecordings(all.map(recordingMeta), "newest");
+    if (newLink && sourceLink && sourceLink !== review.task?.task_id) {
+      review.tab = ["subtitles","final"].includes(params.get("mode")) ? params.get("mode") : "content";
+      review.media = "source";
+    }
     const scoped = room ? ordered.filter(r => r.room === room) : ordered;
     if (newLink && room) {
       Object.assign(recordingPicker, { query: "", up: room, from: "", to: "", offset: 0, scrollTop: 0 });
@@ -432,6 +436,9 @@ async function renderManualWorkbench() {
       linkSignature: signature,
     });
     if (selected) {
+      const meta = recordingMeta(selected);
+      rememberRoom(meta.room,meta.upName);
+      if (!segment) { review.tab="content"; review.media="source"; }
       params.set("source_task_id", selected.task_id);
       if (segment) params.set("segment_id", segment.segment_id);
       else params.delete("segment_id");
@@ -440,6 +447,13 @@ async function renderManualWorkbench() {
       review.linkSignature = params.toString();
     }
     drawManualWorkbench();
+    if (params.has("manual") && selected) {
+      params.delete("manual");
+      history.replaceState(null,"",`#/library?${params}`);
+      review.linkSignature=params.toString();
+      byId("review-start").focus();
+      byId("review-start").select();
+    }
   } catch (e) {
     if (current()) pageError("录播库", e, renderManualWorkbench);
   }
@@ -451,10 +465,6 @@ function updateReviewActions() {
     if (keep) { keep.disabled = true; keep.closest(".context-decisions").hidden = true; }
     const next = document.getElementById("review-next-step");
     if (next) { next.disabled = true; next.hidden = true; }
-    const evidence = review.evidence;
-    const analysis = recordingAnalysisState();
-    setMessage("context-state", analysis.title);
-    setMessage("context-save", analysis.detail);
     const supplement = document.querySelector(".context-range .btn");
     if (supplement) supplement.className = "btn btn-primary";
     const badge = document.getElementById("review-draft-badge");
@@ -693,10 +703,7 @@ function updateRecordingAnalysis(message = "") {
   const resume = document.getElementById("analysis-resume");
   if (resume) { resume.hidden = !state.resume; resume.disabled = !!(review.analysisSubmitting || review.lifecycle?.review_result); }
   setMessage("candidate-empty", state.empty);
-  if (!review.segment) {
-    setMessage("context-state", state.title);
-    setMessage("context-save", message || state.detail);
-  }
+
   for (const id of ["review-cancel", "review-skip", "review-create", "review-finish"]) {
     const control = document.getElementById(id);
     if (control) control.disabled = !!(state.batchActive || review.lifecycle?.review_result);
@@ -775,6 +782,7 @@ function arrangeReviewWorkbench() {
   }
   const workspace = document.createElement("div");
   workspace.className = "recording-workspace";
+  workspace.dataset.mode = review.tab;
   const dialogs = [...main.querySelectorAll("dialog")];
   [...main.children].filter(node => !dialogs.includes(node)).forEach(node => workspace.append(node));
   layout.append(rail, workspace);
@@ -818,27 +826,26 @@ function arrangeReviewWorkbench() {
   grid.before(stage);
   stage.append(grid, editor);
   workspace.append(job);
-  const steps = document.createElement("nav");
-  steps.className = "review-steps";
-  steps.setAttribute("aria-label", "片段审核步骤");
-  steps.innerHTML = [["content", "01", "选择候选"], ["subtitles", "02", "核对字幕"], ["final", "03", "确认成片"]].map(([tab, number, label]) => `<button type="button" data-review-jump="${tab}" class="${review.tab === tab ? "active" : ""}" aria-current="${review.tab === tab ? "step" : "false"}"><span>${number}</span>${label}</button>`).join("");
-  workspace.querySelector(".workbench-head").after(steps);
-  steps.after(candidates);
+  workspace.querySelector(".workbench-head").after(candidates);
+  candidates.hidden = review.segments.length < 2;
   candidates.querySelector("h3").textContent = `片段候选 · ${review.segments.length} 个 · ${review.segments.filter(candidateNeedsReview).length} 个待审核`;
   content.querySelectorAll(".definition-list dt").forEach(dt => {
     if (["质量", "完整度", "置信度"].includes(dt.textContent)) { dt.nextElementSibling.remove(); dt.remove(); }
   });
   const context = document.createElement("aside");
   context.className = "review-context";
-  context.innerHTML = `<div class="context-heading"><span class="eyebrow">当前片段</span><span id="context-position" class="num" title="当前播放位置">00:00:00</span></div><h2>${htmlEscape(review.segment?.title || "从候选中选择片段")}</h2><p id="context-state" class="context-state"></p><p id="context-version" class="num muted"></p><p id="context-save" class="context-save" role="status"></p><div class="context-range"></div><p class="context-reason">${htmlEscape(review.segment?.quality_reason || review.segment?.note || "选择上方的候选片段，在这里判断内容并调整范围。")}</p><div class="context-decisions"><button id="review-keep" class="btn btn-primary">保留并继续</button></div><p id="context-job" role="status"></p><p id="context-feedback" role="status"></p><button id="review-next-step" class="btn btn-secondary btn-block">检查字幕 ${icon("chevron-right")}</button>`;
+  context.innerHTML = `<div class="context-heading"><span class="eyebrow">当前片段</span><span id="context-position" class="num" title="当前播放位置">00:00:00</span></div><h2>${htmlEscape(review.segment?.title || "手动补选")}</h2><p id="context-state" class="context-state"></p><p id="context-version" class="num muted"></p><p id="context-save" class="context-save" role="status"></p><div class="context-range"></div><p class="context-reason">${htmlEscape(review.segment?.quality_reason || review.segment?.note || "播放到想保留的位置，用时间框旁的按钮标记入点和出点。")}</p><div class="context-decisions"><button id="review-keep" class="btn btn-primary">保留并继续</button></div><p id="context-job" role="status"></p><p id="context-feedback" role="status"></p><button id="review-next-step" class="btn btn-secondary btn-block">检查字幕 ${icon("chevron-right")}</button>`;
   const range = grid.querySelector(".range-controls");
   context.querySelector(".context-range").append(range);
   if (drop) context.querySelector(".context-decisions").append(drop);
   context.querySelector('.context-decisions').insertAdjacentHTML('beforebegin', editorialFeedbackHTML(review.segment));
   context.querySelector('.context-range').insertAdjacentHTML('beforeend', '<label class="field" id="review-range-reason-field" hidden>范围调整理由（选填）<input id="review-range-reason" maxlength="1000" placeholder="例如：后面还有一句回应 / 开头无关"></label>');
   grid.append(context);
-  const tabs = editor.querySelector(".tabs");
-  tabs.outerHTML = tabsHTML([["content", "片段信息"], ["subtitles", "字幕校对"], ["final", "成片确认"]], review.tab, "data-review-tab");
+
+  workspace.querySelector(".workbench-head").insertAdjacentHTML("afterend",tabsHTML(
+    [["content","选择候选"],["subtitles","核对字幕"],["final","确认成片"]],review.tab,"data-review-tab"));
+  const steps=workspace.querySelector(":scope > .tabs");
+  steps.hidden = !review.segment;
   const evidenceButton = document.getElementById("show-evidence");
   grid.querySelector(".density-empty").remove();
   content.append(evidenceButton);
@@ -855,6 +862,10 @@ function arrangeReviewWorkbench() {
   }
   document.getElementById("review-in").title = "将播放位置设为入点";
   document.getElementById("review-out").title = "将播放位置设为出点";
+  if (!review.segment) {
+    editor.querySelector(".section-heading").hidden = true;
+    content.querySelector("p")?.remove();
+  }
   if (review.segment) {
     setMessage("review-save-hint", "");
     setMessage("candidate-progress", "");
@@ -871,7 +882,7 @@ function reviewMarkup(s, task, lines, initial) {
     complete = !!lifecycle?.review_result;
   const sourceTools = recordingPickerHTML();
   const meta = task ? recordingMeta(task) : null;
-  const header = `<header class="workbench-head"><div class="recording-heading"><div class="breadcrumb"><a href="#/library">录播库</a><span>/</span><button class="text-button" data-dialog="source-dialog">${htmlEscape(meta?.upName || name)}</button></div>${meta ? `<h1>${htmlEscape(meta.date ? `${meta.date} · ${meta.time}` : "录制时间未知")}</h1><p class="recording-summary"><span>房间 ${htmlEscape(meta.room || "未知")}</span><span id="recording-duration">时长读取中</span><span>${bytesLabel(meta.size)}</span><span>${review.segments.length} 个片段</span>${statusBadge(complete ? "已完成复核" : "未完成复核", complete ? "green" : "orange")}</p><details class="recording-file-details"><summary>源文件信息</summary><p>${htmlEscape(task.source_relpath)}</p></details>` : ""}</div><div class="head-actions"><button class="btn btn-primary" data-dialog="source-dialog">切换场次 / 管理</button>${meta?.room ? `<a class="btn btn-secondary" href="${pageLink("streamer", {room: meta.room})}">主播档案</a>` : ""}${task ? '<button id="review-analyze-now" class="btn btn-secondary">AI 分析本场录播</button><button class="btn btn-secondary" data-dialog="finish-dialog">整场复核</button>' : ""}<button id="review-refresh" class="icon-button" aria-label="刷新场次">${icon("refresh")}</button></div></header>`;
+  const header = `<header class="workbench-head"><div class="recording-heading"><div class="breadcrumb"><a href="#/library">录播库</a><span>/</span><span>${htmlEscape(meta?.upName || name)}</span></div>${meta ? `<h1>${htmlEscape(meta.date ? `${meta.date} · ${meta.time}` : "录制时间未知")}</h1><p class="recording-summary"><span>房间 ${htmlEscape(meta.room || "未知")}</span><span id="recording-duration">时长读取中</span><span>${bytesLabel(meta.size)}</span><span>${review.segments.length} 个片段</span>${statusBadge(complete ? "已完成复核" : "未完成复核", complete ? "green" : "orange")}</p><details class="recording-file-details"><summary>源文件信息</summary><p>${htmlEscape(task.source_relpath)}</p></details>` : ""}</div><div class="head-actions"><button class="btn btn-primary" data-dialog="source-dialog">切换场次 / 管理</button>${meta?.room ? `<a class="btn btn-secondary" href="${pageLink("streamer", {room: meta.room})}">主播档案</a>` : ""}${task ? '<button id="review-analyze-now" class="btn btn-secondary">AI 分析本场录播</button><button class="btn" data-dialog="source-dialog">分析管理</button><button class="btn btn-secondary" data-dialog="finish-dialog">整场复核</button>' : ""}<button id="review-refresh" class="icon-button" aria-label="刷新场次">${icon("refresh")}</button></div></header>`;
   if (!task)
     return (
       header +
@@ -904,14 +915,7 @@ function reviewMarkup(s, task, lines, initial) {
       review.media,
       "data-media-tab",
     )}<button id="review-large-player" class="btn btn-secondary btn-sm" aria-pressed="${review.largePlayer}">${review.largePlayer ? "返回并排" : "大画面"}</button></div><div class="player-body"><div id="source-media" ${review.media === "source" ? "" : "hidden"}><video id="review-source" data-task="${task.task_id}" data-segment="${s?.segment_id || ""}" controls preload="metadata" src="${htmlEscape(apiURL("/api/media/source/" + task.task_id))}"></video></div><div id="final-media" ${review.media === "final" ? "" : "hidden"}>${s?.final_valid ? `<video id="review-final" controls preload="metadata" src="${htmlEscape(apiURL("/api/media/final/" + s.segment_id + "?revision=" + s.revision))}"></video>` : emptyState("当前无有效成片，保存后需要重新生成")}</div><div class="density-empty"><span class="muted">暂无连续密度数据</span><button class="text-button" id="show-evidence">查看候选统计</button><div class="range-summary"><span id="source-range-start">${timecode(s?.source_start ?? 0)}</span><span>所选源区间</span><span id="source-range-end">${timecode(s?.source_end ?? 1)}</span></div></div><div class="range-controls"><label>源入点<input id="review-start" aria-label="源入点" value="${timecode(s?.source_start ?? 0)}"></label><button class="icon-button" id="review-in" aria-label="当前位置设为入点">${icon("clock")}</button><label>源出点<input id="review-end" aria-label="源出点" value="${timecode(s?.source_end ?? 1)}"></label><button class="icon-button" id="review-out" aria-label="当前位置设为出点">${icon("clock")}</button>${s ? '<button id="review-range-save" class="btn btn-secondary" aria-describedby="context-save">保存当前范围</button>' : ""}<button class="btn btn-ghost" data-dialog="points-dialog">${icon("scissors")}新建补选片段</button></div></div></section>
-    <section class="editor-column">${tabsHTML(
-      [
-        ["content", "内容 / 投稿资料"],
-        ["subtitles", "字幕"],
-      ],
-      review.tab,
-      "data-review-tab",
-    )}<div class="editor-body"><div class="section-heading"><h2>${htmlEscape(s?.title || "片段编辑")} <span id="review-draft-badge" class="badge orange">草稿未保存</span></h2><span class="hint">时间相对片段起点 ${icon("info-circle")}</span></div><div id="subtitle-panel" ${review.tab === "subtitles" ? "" : "hidden"}>${s ? `<div class="subtitle-empty" id="subtitle-empty" ${lines.length ? "hidden" : ""}>${s.state === "dropped" ? `<strong>当前片段已废弃</strong><p>${htmlEscape(s.drop_reason || "人工判断无需切片")}。源录播保留，本片段不再生成成片或发布。</p>` : `<strong>当前片段还没有字幕</strong><p>点击“本地模型识别字幕”自动转写当前片段，也可试听后手工添加。核对并保存字幕后才能生成成片。</p>`}</div><div class="subtitle-scroll" ${lines.length ? "" : "hidden"}><table class="list subtitle-table"><thead><tr><th>定位</th><th>开始时间</th><th>结束时间</th><th>字幕内容</th><th></th></tr></thead><tbody id="review-lines">${subtitleRows(lines)}</tbody></table></div><div class="subtitle-actions"><button id="review-transcribe" class="btn btn-primary btn-sm">本地模型识别字幕</button><button id="review-add-line" class="btn btn-secondary btn-sm">${icon("plus")}添加字幕行</button><button id="review-save" class="btn btn-primary">保存字幕</button></div><p class="hint subtitle-help">识别当前已保存的片段范围 · 结果填入草稿，核对后保存</p><p class="hint subtitle-help">点击行号定位字幕 · 时间从片段起点 00:00 计时</p><p class="hint save-note">${icon("info-circle")}保存字幕会使旧成片失效，需要重新生成</p>` : emptyState("选择或创建片段后编辑字幕")}</div><div id="content-panel" ${review.tab === "content" ? "" : "hidden"}>${content}<div class="evidence-section">${reviewEvidenceHTML()}</div></div><p id="review-message" role="status">${initial}</p></div></section></div>
+    <section class="editor-column"><div class="editor-body"><div class="section-heading"><h2>${htmlEscape(s?.title || "片段编辑")} <span id="review-draft-badge" class="badge orange">草稿未保存</span></h2><span class="hint">时间相对片段起点 ${icon("info-circle")}</span></div><div id="subtitle-panel" ${review.tab === "subtitles" ? "" : "hidden"}>${s ? `<div class="subtitle-empty" id="subtitle-empty" ${lines.length ? "hidden" : ""}>${s.state === "dropped" ? `<strong>当前片段已废弃</strong><p>${htmlEscape(s.drop_reason || "人工判断无需切片")}。源录播保留，本片段不再生成成片或发布。</p>` : `<strong>当前片段还没有字幕</strong><p>点击“本地模型识别字幕”自动转写当前片段，也可试听后手工添加。核对并保存字幕后才能生成成片。</p>`}</div><div class="subtitle-scroll" ${lines.length ? "" : "hidden"}><table class="list subtitle-table"><thead><tr><th>定位</th><th>开始时间</th><th>结束时间</th><th>字幕内容</th><th></th></tr></thead><tbody id="review-lines">${subtitleRows(lines)}</tbody></table></div><div class="subtitle-actions"><button id="review-transcribe" class="btn btn-primary btn-sm">本地模型识别字幕</button><button id="review-add-line" class="btn btn-secondary btn-sm">${icon("plus")}添加字幕行</button><button id="review-save" class="btn btn-primary">保存字幕</button></div><p class="hint subtitle-help">识别当前已保存的片段范围 · 结果填入草稿，核对后保存</p><p class="hint subtitle-help">点击行号定位字幕 · 时间从片段起点 00:00 计时</p><p class="hint save-note">${icon("info-circle")}保存字幕会使旧成片失效，需要重新生成</p>` : emptyState("选择或创建片段后编辑字幕")}</div><div id="content-panel" ${review.tab === "content" ? "" : "hidden"}>${content}<div class="evidence-section">${reviewEvidenceHTML()}</div></div><p id="review-message" role="status">${initial}</p></div></section></div>
     <section class="candidate-panel card"><h3>片段候选 <span class="muted">（共 ${review.segments.length} 个）</span></h3><div class="candidate-navigation"><button class="icon-button" id="candidate-prev" aria-label="向前滚动候选">${icon("chevron-left")}</button><div class="candidate-strip">${review.segments.map((x, i) => `<button class="candidate-card ${x.segment_id === s?.segment_id ? "selected" : ""}" data-segment="${x.segment_id}" aria-pressed="${x.segment_id === s?.segment_id}" title="${htmlEscape(x.title || "人工片段")}"><strong>${i + 1}. ${htmlEscape(x.title || "人工片段")}</strong><span class="num">${timecode(x.source_start)} – ${timecode(x.source_end)}</span>${statusBadge(x.publish_approval ? "已允许发布" : reviewStates[x.state] || x.state, x.publish_approval ? "green" : x.state === "dropped" ? "muted" : x.state === "awaiting_publish" ? "purple" : "blue")}</button>`).join("") || '<p id="candidate-empty" class="muted"></p>'}</div><button class="icon-button" id="candidate-next" aria-label="向后滚动候选">${icon("chevron-right")}</button></div><footer class="workbench-actions"><p class="hint">${icon("info-circle")}可在内容页查看 AI 判断与质量</p><div class="action-row"><span id="review-save-hint" class="muted" role="status"></span>${s ? '<button id="review-drop-open" class="btn btn-secondary">废弃当前片段</button><button id="review-finalize" class="btn btn-muted">重新生成成片</button><button id="review-approve" class="btn btn-primary">去投稿</button>' : ""}</div></footer><p id="review-job" role="status"></p></section>` +
     dialogHTML(
       "source-dialog",
@@ -1019,11 +1023,6 @@ function drawManualWorkbench() {
       b.setAttribute("aria-selected", b.dataset.reviewTab === tab);
       b.tabIndex = b.dataset.reviewTab === tab ? 0 : -1;
     });
-    document.querySelectorAll("[data-review-jump]").forEach(b => {
-      b.classList.toggle("active", b.dataset.reviewJump === tab);
-      if (b.dataset.reviewJump === tab) b.setAttribute("aria-current", "step");
-      else b.removeAttribute("aria-current");
-    });
     if (tab === "final") {
       const media = hasChatPreview(s) && (chatChanges(s) || !s.final_valid) ? 'chat' : 'final';
       document.querySelector(`[data-media-tab="${media}"]`)?.click();
@@ -1040,8 +1039,8 @@ function drawManualWorkbench() {
     }
   };
   document
-    .querySelectorAll("[data-review-tab], [data-review-jump]")
-    .forEach((b) => (b.onclick = () => switchTab(b.dataset.reviewTab || b.dataset.reviewJump)));
+    .querySelectorAll("[data-review-tab]")
+    .forEach((b) => (b.onclick = () => switchTab(b.dataset.reviewTab)));
   document.querySelectorAll("[data-media-tab]").forEach(
     (b) =>
       (b.onclick = () => {
@@ -1065,6 +1064,7 @@ function drawManualWorkbench() {
     document.getElementById("show-evidence").onclick = () => {
       switchTab("content");
       document.getElementById("recording-evidence").open = true;
+      document.getElementById("recording-evidence").scrollIntoView({block:"start"});
     };
     const strip = document.querySelector(".candidate-strip");
     document.getElementById("candidate-prev").onclick = () =>
@@ -1220,6 +1220,7 @@ function drawManualWorkbench() {
     };
   }
   const source = document.getElementById("review-source");
+  if (!s) source.ontimeupdate = () => setMessage("context-position",timecode(source.currentTime));
   source.onloadedmetadata = () => {
     setMessage("recording-duration", Number.isFinite(source.duration) ? `时长 ${timecode(Math.floor(source.duration))}` : "时长未知");
     const saved = review.playback,
@@ -1319,7 +1320,10 @@ function drawManualWorkbench() {
   review.analysisInputs = analysisInputSnapshot();
   const analysisPollDelay = recordingPollDelay(review.analysisJob, review.evidence);
   if (analysisPollDelay) analysisTimer = setTimeout(() => watchRecordingAnalysis(task.task_id, viewEpoch), analysisPollDelay);
-  if (!s) return;
+  if (!s) {
+    document.querySelector('[data-media-tab="final"]').disabled = true;
+    return;
+  }
   const advanceCandidate = async () => {
     const refreshed = await mutateReview(`/api/recordings/${task.task_id}/segments`);
     const ordered = refreshed.items.sort((a, b) => a.source_start - b.source_start);
@@ -1475,7 +1479,7 @@ function drawManualWorkbench() {
         uncertain: document.getElementById('review-drop-uncertain').checked,
       });
       clearEditorialDraft(s);
-      for (const key of [subtitleKey, styleKey, metadataDraftKey()]) localStorage.removeItem(key);
+      for (const key of [subtitleKey, styleKey, submissionDraftKey(s)]) localStorage.removeItem(key);
       await advanceCandidate();
     } catch (e) {
       if (!stillHere()) return;
@@ -1712,7 +1716,7 @@ async function watchReviewJob(id) {
       );
   }
 }
-const streamerView = { room: "", offset: 0, recordings: [], tab: "recommendations", recommendationPage: 0 };
+const streamerView = { section:"defaults", room: "", offset: 0, recordings: [], tab: "recommendations", recommendationPage: 0 };
 function profileInsightsHTML(data, experience) {
   const pageCount = Math.max(1, data.recommendations.length);
   streamerView.recommendationPage = Math.min(streamerView.recommendationPage, pageCount - 1);
@@ -1740,20 +1744,22 @@ async function renderStreamerProfiles() {
   streamerView.recordings = sortedRecordings((recordings || []).map(recordingMeta), "newest");
   const profiles = new Map(streamerView.recordings.filter(r => r.room).map(r => [r.room, r.upName]));
   rooms.items.forEach(r => profiles.set(String(roomId(r)), roomName(r)));
-  const nightlyRooms = new Set();
-  for (const profile of savedProfiles.items) {
-    profiles.set(profile.room_id, profile.display_name || profiles.get(profile.room_id) || `房间 ${profile.room_id}`);
-    if (profile.nightly_batch_enabled) nightlyRooms.add(profile.room_id);
-  }
+  indexRooms(rooms.items);
+  for (const p of savedProfiles.items) profiles.set(p.room_id,p.display_name || profiles.get(p.room_id) || `房间 ${p.room_id}`);
   if (!streamerView.room) streamerView.room = profiles.keys().next().value || "";
-  main.innerHTML = pageHead("主播档案", "发布默认值与最近录播") + `<div class="profile-layout"><aside class="profile-list">${[...profiles].map(([room, name]) => `<button class="recording-option ${room === streamerView.room ? "selected" : ""}" data-profile-room="${htmlEscape(room)}"><strong>${htmlEscape(name)}</strong><small class="muted"> · ${htmlEscape(room)}</small><small data-nightly-label ${nightlyRooms.has(room) ? "" : "hidden"}> · 23:30 批量分析</small></button>`).join("") || '<p class="muted">暂无主播，可输入房间号读取。</p>'}<label class="field">房间号<input id="profile-room" type="number" min="1" value="${htmlEscape(streamerView.room)}"></label><button id="profile-load" class="btn btn-secondary btn-sm">读取档案</button></aside><div id="profile-content"></div></div>`;
-  main.querySelectorAll("[data-profile-room]").forEach(button => button.onclick = () => {
-    location.hash = pageLink("streamer", {room: button.dataset.profileRoom});
-  });
-  document.getElementById("profile-load").onclick = () => {
-    streamerView.room = document.getElementById("profile-room").value;
-    streamerView.offset = 0;
-    loadStreamerProfile();
+  const selected=streamerView.room;
+  if(selected && !profiles.has(selected))profiles.set(selected,`房间 ${selected}`);
+  main.innerHTML=pageHead("主播档案","",`<div class="profile-select">
+    <select id="profile-select" aria-label="选择主播">${[...profiles].map(([id,name])=>`<option value="${htmlEscape(id)}" ${String(id)===selected?"selected":""}>${htmlEscape(name)}</option>`).join("")}</select>
+    <button class="btn" data-dialog="find-room">按房间号查找</button></div>`)+
+    `<div id="profile-content" class="profile-layout">${emptyState(selected?"正在读取档案…":"输入房间号读取主播档案")}</div>`+
+    dialogHTML("find-room","查找主播",'<form id="find-profile"><label class="field">房间号<input id="profile-room" type="number" min="1" required></label><div class="dialog-actions"><button class="btn btn-primary">读取档案</button></div></form>');
+  bindDialogs();
+  byId("profile-select").onchange=e=>location.hash=pageLink("streamer",{room:e.target.value});
+  byId("find-profile").onsubmit=e=>{
+    e.preventDefault();
+    byId("find-room").close();
+    location.hash=pageLink("streamer",{room:byId("profile-room").value});
   };
   if (streamerView.room) await loadStreamerProfile();
 }
@@ -1772,8 +1778,8 @@ async function loadStreamerProfile() {
     if (pageKey() !== "streamer" || room !== streamerView.room) return;
     if (!content.isConnected) return;
     const p = data.profile;
-    const nightlyLabel = document.querySelector(`[data-profile-room="${room}"] [data-nightly-label]`);
-    if (nightlyLabel) nightlyLabel.hidden = !p.nightly_batch_enabled;
+    const displayName=p.display_name||roomNames.get(room)||`房间 ${room}`;
+    rememberRoom(room,displayName);
     const recent = streamerView.recordings.filter(r => r.room === room).slice(0, 5);
     content.innerHTML = `<p id="profile-message" role="status"></p><section class="recent-recordings"><h2>${htmlEscape(p.display_name || `房间 ${room}`)} · 最近录播</h2>${recent.map(r => `<a href="${pageLink("library", {source_task_id: r.task_id})}">${htmlEscape(r.date ? `${r.date} ${r.time}` : r.name)} · 打开工作台</a>`).join("") || '<p class="muted">暂无本地录播</p>'}</section><div class="split review-split"><form id="profile-form" class="card" style="padding:16px"><h2>主播信息与发布默认值</h2><p>用于新片段；单条成片修改不覆盖本档案。</p>
       ${[
@@ -1816,6 +1822,48 @@ async function loadStreamerProfile() {
       <p>密度键：burst_ratio、burst_window、burst_context、burst_merge_gap、burst_top_n。字幕键：font_name、font_size、margin_v、alignment、outline、primary_colour、outline_colour。空对象使用全局默认值。</p><button class="btn btn-primary" type="submit">保存档案</button></form>
       ${profileInsightsHTML(data, experience)}</div>`;
     const profileForm = document.getElementById("profile-form");
+    const tabs=[["defaults","常用设置"],["subtitles","字幕与专名"],["insights","AI 经验"],["recent","发布与录播"]];
+    content.insertAdjacentHTML("afterbegin",`<div class="profile-title">${avatar(room,displayName)}
+      <div><h2>${htmlEscape(displayName)}</h2><span class="muted">房间 ${htmlEscape(room)}</span></div>
+      <div class="action-row"><a href="${pageLink("library",{room})}">查看录播 ↗</a><a href="${pageLink("live",{room})}">查看直播间 ↗</a></div></div>
+      ${tabsHTML(tabs,streamerView.section,"data-profile-section")}`);
+    const batch=byId("profile-nightly-batch").closest("p");
+    batch.className="batch-choice";
+    profileForm.prepend(batch,byId("profile-batch-help"));
+    byId("profile-batch-help").insertAdjacentHTML("afterend",`<section class="profile-summary">
+      <div class="section-heading"><h2>发布默认值</h2><button class="text-button" type="button" id="profile-edit">${icon("edit")}编辑档案</button></div>
+      ${detailRow("默认分区",p.default_tid || "使用全局设置")}
+      ${detailRow("默认标签",(p.default_tags||[]).join("　") || "未设置")}
+      ${detailRow("默认合集",p.default_season?submissionSeasonLabel(p.default_season):"不自动加入合集")}
+      ${detailRow("标题模板",p.default_title_template || "使用全局设置")}
+      <p class="hint">${icon("info-circle")}修改仅对新切片生效，已有作品保持原样。</p>
+    </section>`);
+    byId("profile-edit").onclick=()=>{
+      profileForm.classList.add("editing");
+      profileForm.querySelector("[data-profile]").focus({preventScroll:true});
+    };
+    const save=profileForm.querySelector("button[type=submit]");
+    const bar=document.createElement("div");
+    bar.className="profile-save";
+    bar.hidden=true;
+    profileForm.append(bar);
+    bar.append(save);
+    profileForm.addEventListener("input",()=>bar.hidden=false);
+    profileForm.addEventListener("change",()=>bar.hidden=false);
+    const subfields=[profileForm.querySelector(".subtitle-preset-picker"),byId("profile-subtitle-hotwords").closest("p"),byId("subtitle-hotwords-help")];
+    subfields.forEach(node=>node.classList.add("profile-subfield"));
+    function setSection(key) {
+      streamerView.section=key;
+      content.dataset.section=key;
+      content.querySelectorAll("[data-profile-section]").forEach(button=>{
+        const selected=button.dataset.profileSection===key;
+        button.classList.toggle("active",selected);
+        button.setAttribute("aria-selected",String(selected));
+      });
+    }
+    setSection(streamerView.section);
+    content.querySelectorAll("[data-profile-section]").forEach(b=>b.onclick=()=>setSection(b.dataset.profileSection));
+    profileForm.addEventListener("invalid",()=>{profileForm.classList.add("editing");setSection("defaults");},true);
     const styleSelect = document.getElementById('profile-subtitle-preset');
     const styleJSON = profileForm.querySelector('[data-profile="default_subtitle_style"]');
     const stylePreview = document.getElementById('profile-subtitle-preview');
@@ -1884,15 +1932,16 @@ async function loadStreamerProfile() {
     }
     const parameterHelp = [...profileForm.querySelectorAll("p")].find(p => p.textContent.startsWith("密度键："));
     if (parameterHelp) advanced.append(parameterHelp);
-    profileForm.insertBefore(advanced, profileForm.querySelector('button[type="submit"]'));
+    profileForm.insertBefore(advanced, bar);
     const action = async (callback) => {
       try {
         await callback();
+        if(!content.isConnected || room!==streamerView.room)return;
         await loadStreamerProfile();
+        if(!content.isConnected || !byId("profile-message"))return;
         document.getElementById("profile-message").textContent = "已保存。";
       } catch (e) {
-        document.getElementById("profile-message").textContent =
-          `操作失败：${e.message}`;
+        if(content.isConnected)setMessage("profile-message",`操作失败：${e.message}`);
       }
     };
     document.getElementById("profile-form").onsubmit = (e) => {
