@@ -489,6 +489,7 @@ def recording_segments(task_id: str) -> dict:
             "auto_analysis_enabled":settings.analysis.auto_start is True,
             "worker":worker_control.status(),
             "analysis_job":({"job_id":newest.job_id,"status":newest.status.value,
+                            "automatic":newest.payload.get("automatic") is True,
                             "progress":newest.progress,"result":newest.result} if newest else None)}
 
 
@@ -575,7 +576,7 @@ def submit_action(req: ActionRequest) -> dict[str, Any]:
         validate_id(req.target)
         workbench.source(source_relpath_from_task_id(req.target))
         from bilive.analysis.tasks import RecordingTasks
-        job = RecordingTasks(workbench).queue(req.target)
+        job = RecordingTasks(workbench).queue(req.target, replace_queued=req.payload.get('replace_queued') is True)
         return accepted_with_wake({"job_id":job.job_id,"status":job.status.value,"action":job.action})
     if req.revision is None:
         raise HTTPException(status_code=422, detail="revision required")

@@ -39,8 +39,9 @@ def _release_asr_after_task(method):
             return method(self, *args, **kwargs)
         finally:
             if self.settings.multi_modal.unload_audio_model_after_analysis:
-                from bilive.vendor.autoslice.mllm_sdk.audio_analyzer import unload_asr_models
-                unload_asr_models()
+                from bilive.vendor.autoslice.mllm_sdk import audio_analyzer
+                if not audio_analyzer.sharing_asr.get():
+                    audio_analyzer.unload_asr_models()
     return wrapped
 
 

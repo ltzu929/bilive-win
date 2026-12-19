@@ -35,29 +35,23 @@ def _check_cuda_asr_runtime(
         )
 
     try:
-        from faster_whisper import WhisperModel
         import numpy as np
 
-        model = WhisperModel(
-            model_path,
-            device="cuda",
-            compute_type=compute_type,
-            cpu_threads=max(1, int(cpu_threads)),
-        )
-        probe_audio = np.zeros(16000, dtype=np.float32)
-        probe_segments, _probe_info = model.transcribe(
-            probe_audio,
-            language="zh",
-            vad_filter=False,
-            without_timestamps=True,
-            beam_size=1,
-            best_of=1,
-            # A readiness check needs one decoder step, not a full silence
-            # transcription that can hallucinate hundreds of output tokens.
-            max_new_tokens=1,
-        )
-        list(probe_segments)
-        del model
+        from bilive.vendor.autoslice.mllm_sdk.audio_analyzer import probe_model
+        with probe_model(model_path, compute_type, cpu_threads) as model:
+            probe_audio = np.zeros(16000, dtype=np.float32)
+            probe_segments, _probe_info = model.transcribe(
+                probe_audio,
+                language="zh",
+                vad_filter=False,
+                without_timestamps=True,
+                beam_size=1,
+                best_of=1,
+                # A readiness check needs one decoder step, not a full silence
+                # transcription that can hallucinate hundreds of output tokens.
+                max_new_tokens=1,
+            )
+            list(probe_segments)
     except Exception as exc:
         return False, f"faster-whisper CUDA probe failed: {exc}"
     return True, (

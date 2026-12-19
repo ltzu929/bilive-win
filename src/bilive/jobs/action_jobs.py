@@ -157,7 +157,7 @@ class ActionJobStore:
         )
         os.replace(tmp, path)
 
-    def claim(self, owner: str, preflight=None, *, action_filter=None) -> ActionJob | None:
+    def claim(self, owner: str, preflight=None, *, action_filter=None, job_filter=None) -> ActionJob | None:
         """按创建次序领取；两领取者仅一成功。"""
         from bilive.worker.locks import ProcessLock
         with ProcessLock(self.root / 'queue.lock'):
@@ -165,6 +165,8 @@ class ActionJobStore:
                              key=lambda item: (item[1].created_at, item[0].stat().st_mtime_ns))
         for path, job in pending:
             if action_filter is not None and not action_filter(job.action):
+                continue
+            if job_filter is not None and not job_filter(job):
                 continue
             # Loading a local GPU model may take seconds. Keep submissions and
             # cancellation available, then recheck the durable state before claim.
@@ -244,8 +246,10 @@ class ActionJobStore:
             lock.release()
             return False
 
-    def busy(self) -> bool:
-        return any(self.valid_jobs(status) for status in (ActionJobStatus.PENDING, ActionJobStatus.PROCESSING))
+    def busy(self, *, pending_filter=None) -> bool:
+        return bool(self.valid_jobs(ActionJobStatus.PROCESSING)) or any(
+            pending_filter is None or pending_filter(job)
+            for _, job in self.valid_jobs(ActionJobStatus.PENDING))
 
     @queue_locked
     def requeue_orphans(self, now: float, stale_seconds: float = 600) -> int:

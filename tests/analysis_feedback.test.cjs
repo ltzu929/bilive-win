@@ -34,14 +34,23 @@ test('blocked environment and stopping service explain why work is not progressi
   assert.match(state({status:'pending',progress:{reason:'CUDA unavailable'}}, {}, [], {state:'running'}).detail, /环境检查未通过.*CUDA unavailable/);
   assert.equal(state({status:'pending'}, {}, [], {state:'stopping'}).resume, undefined);
 });
-test('nightly analysis stays active across an offline worker, without an immediate analysis or wake action', () => {
+test('automatic analysis waits for midnight without asking to wake an idle worker', () => {
+  const queued = state({status:'pending', automatic:true}, {}, [], {state:'offline'});
+  assert.match(queued.detail, /00:00/);
+  assert.equal(queued.replaceQueued, true);
+  assert.equal(queued.resume, undefined);
+  assert.equal(context.recordingPollDelay({status:'pending', automatic:true}, {}), 30000);
+  assert.match(state(null, {status:'batch_waiting', batch_stage:'queued'}, [], {state:'paused'}).detail, /已暂停/);
+});
+test('only queued nightly recordings can switch to immediate analysis', () => {
   for (const [stage, title] of Object.entries({queued:'夜间批量分析已排队', preparing:'正在准备批量分析',
-    ready:'等待 23:30 批量提交', submitted:'等待 MiMo 批量结果', collecting:'正在导入批量结果'})) {
+    ready:'等待提交 MiMo 批量分析', downloaded:'等待零点生成片段', submitted:'等待 MiMo 批量结果', collecting:'正在导入批量结果'})) {
     const evidence = {status:'batch_waiting', batch_stage:stage, batch_message:'本场批量进度'};
     const current = state({status:'done'}, evidence, [], {state:'offline'});
     assert.equal(current.title, title);
     assert.equal(current.detail, evidence.batch_message);
     assert.equal(current.batchActive, true);
+    assert.equal(current.replaceQueued, stage === 'queued');
     assert.equal(current.resume, undefined);
     assert.ok(context.recordingPollDelay(null, evidence) > 0);
   }

@@ -86,6 +86,8 @@ CUDA preflight:
   pinned `src/server/preflight.py`, using the reused CUDA helper.
   Worker resolves the local cached model before probing; successful probes are
   cached, failed probes are cleared so dependency repair is visible on retry.
+  The midnight Worker reuses the probed Whisper instance across recordings
+  and releases the model before waiting for cloud results.
   Settings diagnostics only inspect cache/device/compute types, never claim
   successful inference from device visibility.
 

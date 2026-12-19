@@ -6,8 +6,11 @@ import json
 import time
 import uuid
 import threading
+from contextlib import ExitStack
+from datetime import datetime, timezone
 from pathlib import Path
 
+from bilive.analysis import nightly
 from bilive.domain.models import ActionJob
 from bilive.jobs.action_jobs import ActionJobStore
 from bilive.media.finalize import Finalizer, PipelineError
@@ -62,13 +65,12 @@ class Worker:
             return False
         return (time.time() - self._last_activity) >= timeout
 
-    def execute(self, job: ActionJob) -> dict:
+    def execute(self, job: ActionJob, *, cutoff=None) -> dict:
         payload = job.payload or {}
         action = job.action
         self.touch()
         if action == 'nightly_batch':
-            from bilive.analysis.nightly import execute_batch
-            return execute_batch(self.workbench, self.analysis, job.target)
+            return nightly.execute_batch(self.workbench, self.analysis, job.target, cutoff=cutoff)
         if action in {'trash_source', 'force_expired'}:
             if self.lifecycle is None:
                 raise PipelineError('source lifecycle unavailable')
@@ -185,7 +187,7 @@ class Worker:
 
         raise PipelineError(f"unsupported action: {action}")
 
-    def run_once(self, *, approval_only: bool | None = None) -> bool:
+    def run_once(self, *, approval_only: bool | None = None, cutoff=None) -> bool:
         """领取并执行一个任务；无任务返回 False。"""
         lock = ProcessLock(self.lock_path.with_suffix('.approval.lock')
                            if approval_only else self.lock_path)
@@ -201,11 +203,22 @@ class Worker:
             self.jobs.requeue_orphans(time.time(), stale_seconds=0)
             action_filter = (None if approval_only is None else
                              lambda action: (action == 'approve_publish') == approval_only)
-            job = self.jobs.claim(self.worker_id, self.preflight, action_filter=action_filter)
+            if cutoff is None:
+                cutoff = nightly.dispatch_cutoff(time.time())
+
+            def eligible(job):
+                if not nightly.automatic_analysis(job):
+                    return True
+                # Skip even CUDA preflight while waiting for the next midnight.
+                return cutoff is not None and job.created_at <= datetime.fromtimestamp(
+                    cutoff, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+            job = self.jobs.claim(self.worker_id, self.preflight, action_filter=action_filter,
+                                  job_filter=eligible)
             if job is None:
                 return False
             try:
-                result = self.execute(job)
+                result = self.execute(job, cutoff=cutoff)
                 self.jobs.complete(job, result)
             except Exception as exc:  # noqa: BLE001 - 任务失败必须落 failed 供人工
                 from bilive.config.secrets import redact
@@ -268,19 +281,30 @@ class Worker:
     def _drain(self, idle_timeout, idle_check_interval, max_jobs, *, separate_approvals=False):
         processed = 0
         last_check = time.time()
-        while not self.stop_event.is_set():
-            if not separate_approvals:
-                self.on_tick()
-            did = self.run_once(approval_only=False if separate_approvals else None)
-            if did:
-                processed += 1
-                if max_jobs is not None and processed >= max_jobs:
-                    return processed
-                continue
-            now = time.time()
-            if now - last_check >= idle_check_interval:
-                last_check = now
-                if self.idle_too_long(idle_timeout, busy=self.jobs.busy() or self.external_busy()):
-                    return processed
-            self.stop_event.wait(0.2)
+        cutoff = None
+        with ExitStack() as batch:
+            while not self.stop_event.is_set():
+                if not separate_approvals:
+                    self.on_tick()
+                # Keep the same cutoff while draining, even if the first recording
+                # takes longer than the dispatch minute. Release before any idle wait.
+                if cutoff is None:
+                    cutoff = nightly.dispatch_cutoff(time.time())
+                    if cutoff is not None:
+                        from bilive.vendor.autoslice.mllm_sdk.audio_analyzer import share_nightly_asr
+                        batch.enter_context(share_nightly_asr())
+                if self.run_once(approval_only=False if separate_approvals else None, cutoff=cutoff):
+                    processed += 1
+                    if max_jobs is not None and processed >= max_jobs:
+                        return processed
+                    continue
+                batch.close()
+                cutoff = None
+                now = time.time()
+                if now - last_check >= idle_check_interval:
+                    last_check = now
+                    busy = self.jobs.busy(pending_filter=lambda job: not nightly.automatic_analysis(job))
+                    if self.idle_too_long(idle_timeout, busy=busy or self.external_busy()):
+                        return processed
+                self.stop_event.wait(0.2)
         return processed

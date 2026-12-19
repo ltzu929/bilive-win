@@ -44,14 +44,15 @@ def test_session_holds_previous_tasks(monkeypatch):
     assert check_action(SimpleNamespace(action='force_expired'))[0]
 
 
-def test_only_blind_session_accepts_late_recording(recording, monkeypatch):
+def test_blind_session_does_not_bypass_midnight(recording, monkeypatch):
     r = recording
     monkeypatch.setenv('BILIVE_BLIND_START', str(int(stamp(22, 21, 0))))
     now = stamp(23, 1, 0)
     assert nightly.register_remux(r.wb, r.rel, now=now)
     state = nightly._read(nightly._pending(r.wb, r.task))
-    assert nightly._due_today(state, now)
-    assert not nightly._due_today({'registered': now}, now)
+    assert state['blind_cutoff'] == stamp(23, 0, 0)
+    assert not nightly._due(state, now, nightly.dispatch_cutoff(now))
+    assert nightly._due(state, stamp(24, 0, 0), stamp(24, 0, 0))
 
 
 def test_chat_disambiguation():

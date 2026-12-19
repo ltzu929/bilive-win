@@ -36,16 +36,29 @@ class RecordingTasks:
         markers = [s for s in ('pending','processing','done','failed') if source.with_suffix('.mp4.'+s).is_file()]
         return {'markers':markers, 'job':newest}
 
-    def queue(self, task, automatic=False):
+    def queue(self, task, automatic=False, *, replace_queued=False):
         from bilive.lifecycle.review import SourceReview
         source = self.wb.source(source_relpath_from_task_id(task))
         with self.wb.lock():
-            from bilive.analysis.nightly import check_batch_idle
-            check_batch_idle(self.wb, task)
+            from bilive.analysis import nightly
+            pending = nightly._pending(self.wb, task)
+            switch_batch = replace_queued and not automatic and pending.exists()
+            if not switch_batch or nightly._read(pending)['phase'] != 'queued':
+                nightly.check_batch_idle(self.wb, task)
             record = SourceReview(self.wb).load(task)
             if record and record['review_state'] in {'review_complete','trash_pending'}:
                 raise ActionConflict('source review already complete')
+            if replace_queued and not automatic:
+                active = self.wb.jobs.find_active('start_analysis', task)
+                if active and (nightly.automatic_analysis(active) or
+                               (switch_batch and active.action == 'nightly_batch')):
+                    self.wb.jobs.cancel_pending(active.job_id)
             job = self.wb.jobs.submit('start_analysis', task, {'automatic':True} if automatic else {})
+            if switch_batch:
+                pending.unlink()
+                history = self.history_for_write(source)
+                history.update(status='pending', batch_stage=None, batch_message=None)
+                nightly._write(source.with_suffix('.mp4.task.json'), history)
             # Repeated active requests do not mutate the processing marker.
             if job.status == ActionJobStatus.PENDING:
                 self.marker(source,'pending')

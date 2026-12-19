@@ -11,7 +11,7 @@ from pathlib import Path
 
 from bilive.analysis.tasks import RecordingTasks
 from bilive.config.secrets import redact
-from bilive.domain.models import source_relpath_from_task_id, task_id_from_source_relpath
+from bilive.domain.models import ActionJobStatus, source_relpath_from_task_id, task_id_from_source_relpath
 from bilive.jobs.action_jobs import ActionConflict
 from bilive.lifecycle.profiles import profile_for_source
 from bilive.worker.locks import LockUnavailable
@@ -21,15 +21,26 @@ POLL_SECONDS = 20 * 60
 logger = logging.getLogger(__name__)
 
 
-def _cutoff(now):
-    return datetime.fromtimestamp(now, BEIJING).replace(hour=23, minute=30, second=0, microsecond=0)
+def midnight(now):
+    return datetime.fromtimestamp(now, BEIJING).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
 
 
-def _due_today(state, now):
-    if state.get('blind_cutoff'):
-        return now >= state['blind_cutoff']
-    cutoff = _cutoff(now).timestamp()
-    return state['registered'] <= cutoff <= now
+def dispatch_cutoff(now):
+    # The dashboard ticks every 30 s. Only the midnight minute starts a new run.
+    cutoff = midnight(now)
+    return cutoff if now < cutoff + 60 else None
+
+
+def automatic_analysis(job):
+    return job.action == 'start_analysis' and job.payload.get('automatic') is True
+
+
+def _due(state, now, cutoff):
+    # A crash can leave a durable creation intent before the phase changes.
+    if state['phase'] == 'submitted' or (state['phase'] == 'ready' and (
+            state.get('run_cutoff') or any(p.get('intent') for p in state.get('parts', [])))):
+        return state.get('next_check', 0) <= now
+    return cutoff is not None and state['registered'] <= cutoff
 
 
 def _read(path):
@@ -88,14 +99,14 @@ def register_remux(wb, rel, *, now=None):
                 or wb.list(rel)):
             return True
         state = dict(task=task, source_relpath=rel, registered=now, enabled_at=since, phase='queued')
-        # 盲测只覆盖本次启动到次晨的新录播，跨午夜仍可提交。普通场次沿用原规则。
+        # Blind sampling changes the request contents, never the dispatch time.
         start = int(os.environ.get('BILIVE_BLIND_START') or 0)
         if start:
-            cutoff = _cutoff(start).timestamp()
-            if start <= now < cutoff + 8.5 * 3600 and source.stat().st_mtime >= start:
+            cutoff = midnight(start) + 86400
+            if start <= now < cutoff + 8 * 3600 and source.stat().st_mtime >= start:
                 state['blind_cutoff'] = cutoff
         _write(path, state)
-        _display(wb, state, 'queued', '录播已就绪，正在等待准备夜间批量输入')
+        _display(wb, state, 'queued', '录播已就绪，等待北京时间 00:00 开始分析')
     return True
 
 
@@ -108,7 +119,9 @@ def _enabled(wb, state):
 def schedule_tick(wb, control, now=None):
     """Only enqueue short-lived Worker work; cloud waits do not keep it running."""
     now = time.time() if now is None else now
-    wake = False
+    cutoff = dispatch_cutoff(now)
+    wake = cutoff is not None and any(automatic_analysis(job)
+                                      for _, job in wb.jobs.valid_jobs(ActionJobStatus.PENDING))
     for path in (wb.artifacts / 'nightly-batches').glob('*.json'):
         try:
             with wb.lock():
@@ -118,10 +131,7 @@ def schedule_tick(wb, control, now=None):
                 task = state['task']
                 if path != _pending(wb, task) or source_relpath_from_task_id(task) != state['source_relpath']:
                     raise ValueError('invalid batch recording identity')
-                due = state.get('next_check', 0) <= now
-                if state['phase'] == 'ready' and not _due_today(state, now) and _enabled(wb, state):
-                    due = False
-                if due:
+                if _due(state, now, cutoff) or (state['phase'] in {'queued', 'ready'} and not _enabled(wb, state)):
                     wb.jobs.submit('nightly_batch', task)
                     wake = True
         except (FileNotFoundError, ActionConflict, LockUnavailable):
@@ -213,8 +223,9 @@ def _remote_part(client, path, state, part, folder, can_create, now):
     part['done'] = True
 
 
-def execute_batch(wb, pipeline, task, *, clock=time.time, client_factory=None):
+def execute_batch(wb, pipeline, task, *, clock=None, client_factory=None, cutoff=None):
     from bilive.analysis.batch_transport import BatchCredentialsError, MimoBatchClient
+    clock = clock or time.time
     path = _pending(wb, task)
     if not path.exists():
         return {'ok': True, 'already_finished': True}
@@ -231,6 +242,8 @@ def execute_batch(wb, pipeline, task, *, clock=time.time, client_factory=None):
             _release_inputs(folder, path)
         return {'ok': finished['phase'] == 'done', 'already_finished': True}
     now = clock()
+    if cutoff is None:
+        cutoff = dispatch_cutoff(now)
     try:
         enabled = _enabled(wb, state)
         parts = state.get('parts', [])
@@ -238,6 +251,9 @@ def execute_batch(wb, pipeline, task, *, clock=time.time, client_factory=None):
         if not enabled and not attempted:
             _finish(wb, path, state, '主播已关闭夜间批量，本场未提交，可手动分析')
             return {'ok': True, 'cancelled': True}
+        # Recheck on claim: pending jobs may predate the new schedule or a reboot.
+        if not _due(state, now, cutoff):
+            return {'ok': True, 'phase': state['phase']}
         if state['phase'] == 'queued':
             _display(wb, state, 'preparing', '正在本机准备候选视频和批量请求')
             if state.get('blind_cutoff'):
@@ -252,11 +268,13 @@ def execute_batch(wb, pipeline, task, *, clock=time.time, client_factory=None):
                 if (name != file.name or file.parent != folder.resolve()
                         or not name.startswith('batch-input-') or not name.endswith('.jsonl')):
                     raise ValueError('批量输入不在本场准备目录内')
-            state.update(phase='ready', parts=parts)
+            state.update(phase='ready', parts=parts, run_cutoff=cutoff)
             _write(path, state)
-            _display(wb, state, 'ready', '候选已准备好，等待北京时间 23:30 提交')
+            _display(wb, state, 'ready', '候选已准备好，正在提交 MiMo 批量分析')
 
         if parts:
+            if cutoff is not None:
+                state['run_cutoff'] = cutoff
             client = None
             for part in parts:
                 if part.get('done'):
@@ -266,12 +284,10 @@ def execute_batch(wb, pipeline, task, *, clock=time.time, client_factory=None):
                     part.update(done=True, error='主播已关闭夜间批量，此组未提交')
                     _write(path, state)
                     continue
-                if not part.get('intent') and not _due_today(state, clock()):
-                    continue
                 try:
                     client = client or (client_factory or MimoBatchClient)()
                     _remote_part(client, path, state, part, folder,
-                                 lambda: _due_today(state, clock()) and _enabled(wb, state), clock())
+                                 lambda: _enabled(wb, state), clock())
                     part.pop('last_error', None)
                 except Exception as exc:
                     reason = redact(str(exc))[:450]
@@ -287,7 +303,7 @@ def execute_batch(wb, pipeline, task, *, clock=time.time, client_factory=None):
                 attempted = any(p.get('intent') and not p.get('done') for p in parts)
                 phase = 'submitted' if attempted else 'ready'
                 message = (f'云端已确认 {sent}/{len(parts)} 个批次，将自动取回结果'
-                           if attempted else '候选已准备好，等待北京时间 23:30 提交')
+                           if attempted else '候选已准备好，等待重试提交 MiMo')
                 err = next((p['last_error'] for p in parts if p.get('last_error')), None)
                 if err:
                     message += '。稍后自动重查：' + err
@@ -297,6 +313,15 @@ def execute_batch(wb, pipeline, task, *, clock=time.time, client_factory=None):
                 _display(wb, state, phase, message)
                 return {'ok': True, 'phase': phase}
 
+        # Import can run formal ASR and NVENC. Keep daytime downloads on disk
+        # without starting a new GPU job or issuing another cloud request.
+        finished_at = clock()
+        if parts and (state.get('run_cutoff') != midnight(finished_at)
+                      or datetime.fromtimestamp(finished_at, BEIJING).hour >= 6):
+            state.update(phase='downloaded')
+            _write(path, state)
+            _display(wb, state, 'downloaded', '云端结果已保存，等待北京时间 00:00 生成片段')
+            return {'ok': True, 'phase': 'downloaded'}
         rows = {}
         for part in parts:
             if part.get('error'):

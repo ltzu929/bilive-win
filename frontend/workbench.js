@@ -636,14 +636,26 @@ function recordingAnalysisState(job = review.analysisJob, evidence = review.evid
   if (review.analysisSubmitting) return {title: "正在提交 AI 分析…", detail: "正在为本场录播创建分析任务。", tone: "busy", empty: "分析请求正在提交，请稍候。"};
   if (e.status === "batch_waiting") {
     const stages = {
-      queued: ["夜间批量分析已排队", "等待后台准备本场候选，准备完成后于北京时间 23:30 提交。"],
+      queued: ["夜间批量分析已排队", "等待北京时间 00:00 开始准备候选，完成后即提交 MiMo。"],
       preparing: ["正在准备批量分析", "正在准备本场候选视频和分析请求。"],
-      ready: ["等待 23:30 批量提交", "本场候选已准备好，将在北京时间 23:30 提交给 MiMo。"],
+      ready: ["等待提交 MiMo 批量分析", "本场候选已准备好。"],
+      downloaded: ["等待零点生成片段", "云端结果已保存，将在北京时间 00:00 处理字幕和成片。"],
       submitted: ["等待 MiMo 批量结果", "云端已收到本场任务。下次启动工作台后可继续接收结果。"],
       collecting: ["正在导入批量结果", "本场的云端结果已返回，正在生成候选与片段。"],
     };
     const [title, detail] = stages[e.batch_stage] || ["夜间批量分析进行中", "等待本场批量分析结果。"];
-    return {title, detail: e.batch_message || detail, tone: "busy", empty: "批量分析尚未结束。", batchActive: true};
+    const waiting = ["queued", "downloaded"].includes(e.batch_stage);
+    const message = waiting && worker?.state === "paused"
+      ? "处理服务已暂停。请在零点前到设置中启动处理服务，否则本场将顺延。"
+      : e.batch_message || detail;
+    return {title, detail: message, tone: "busy", empty: "批量分析尚未结束。", batchActive: true,
+      replaceQueued: e.batch_stage === "queued"};
+  }
+  if (job?.automatic && status === "pending" && !job.progress?.reason) {
+    return {title: "等待零点自动分析", detail: worker?.state === "paused"
+      ? "处理服务已暂停。请在零点前到设置中启动处理服务，否则本场将顺延。"
+      : "北京时间 00:00 开始处理，也可以手动提前分析本场。",
+      tone: "busy", empty: "本场已排队。", replaceQueued: true};
   }
   if (e.status === "batch_failed" && !["pending", "processing"].includes(job?.status)) {
     return {title: "夜间批量分析失败", detail: e.batch_message || e.error || "可查看分析证据，或选择实时分析本场。",
@@ -711,13 +723,15 @@ function updateRecordingAnalysis(message = "") {
   for (const id of ["review-analyze", "review-analyze-now"]) {
     const button = document.getElementById(id);
     if (!button) continue;
-    button.disabled = !!(review.analysisSubmitting || review.lifecycle?.review_result || state.batchActive || (!state.resume && ["pending", "processing"].includes(review.analysisJob?.status)));
-    button.textContent = state.batchActive ? state.title : state.buttonText || (review.analysisSubmitting ? "正在提交…" : state.resume ? "恢复分析" : review.analysisJob?.status === "pending" ? "AI 分析已排队" : review.analysisJob?.status === "processing" ? "AI 正在分析…" : review.analysisJob?.status === "failed" ? "重试 AI 分析" : "AI 分析本场录播");
+    const active = state.batchActive || (!state.resume && ["pending", "processing"].includes(review.analysisJob?.status));
+    button.disabled = !!(review.analysisSubmitting || review.lifecycle?.review_result || (active && !state.replaceQueued));
+    button.textContent = state.replaceQueued ? "改用实时分析" : state.batchActive ? state.title : state.buttonText || (review.analysisSubmitting ? "正在提交…" : state.resume ? "恢复分析" : review.analysisJob?.status === "pending" ? "AI 分析已排队" : review.analysisJob?.status === "processing" ? "AI 正在分析…" : review.analysisJob?.status === "failed" ? "重试 AI 分析" : "AI 分析本场录播");
   }
 }
 function recordingPollDelay(job, evidence) {
+  if (job?.automatic && job.status === "pending") return 30000;
   if (evidence?.status === "batch_waiting") {
-    return ["queued", "ready", "submitted"].includes(evidence.batch_stage) ? 30000 : 5000;
+    return ["queued", "ready", "submitted", "downloaded"].includes(evidence.batch_stage) ? 30000 : 5000;
   }
   return ["pending", "processing"].includes(job?.status) ? 2000 : 0;
 }
@@ -921,7 +935,7 @@ function reviewMarkup(s, task, lines, initial) {
       "source-dialog",
       "场次与分析管理",
       sourceTools +
-        `<div class="action-row"><button id="review-analyze" class="btn btn-secondary">AI 分析当前选中的录播</button><button id="review-cancel" class="btn btn-secondary">取消等待分析</button><button id="review-skip" class="btn btn-secondary">跳过本场分析</button></div><p class="hint">主播档案可开启 23:30 批量分析。其他主播${review.autoAnalysis ? "在录完后自动开始实时分析。" : "在你点击分析按钮后开始实时分析。"} <a href="#/settings?tab=processing">修改自动切片设置</a></p><p class="muted" id="recording-manager-state"></p>`,
+        `<div class="action-row"><button id="review-analyze" class="btn btn-secondary">AI 分析当前选中的录播</button><button id="review-cancel" class="btn btn-secondary">取消等待分析</button><button id="review-skip" class="btn btn-secondary">跳过本场分析</button></div><p class="hint">主播档案可开启 00:00 批量分析。其他主播${review.autoAnalysis ? "在北京时间 00:00 自动按实时方式分析。" : "在你点击分析按钮后开始实时分析。"} <a href="#/settings?tab=processing">修改自动切片设置</a></p><p class="muted" id="recording-manager-state"></p>`,
     ) +
     (s ? dialogHTML(
       "drop-dialog",
@@ -1177,7 +1191,7 @@ function drawManualWorkbench() {
     const analyze = document.getElementById(id);
     analyze.onclick = async () => {
       const state = recordingAnalysisState();
-      if (state.batchActive) return;
+      if (state.batchActive && !state.replaceQueued) return;
       const resuming = state.resume;
       review.analysisSubmitting = true;
       updateRecordingAnalysis();
@@ -1186,7 +1200,8 @@ function drawManualWorkbench() {
           const result = await mutateReview("/api/worker/wake", {});
           if (["paused", "unavailable", "stopping"].includes(result.state)) throw new Error(result.detail || "后台尚未启动，请稍后重试");
         } else {
-          await mutateReview("/api/actions", {action: "start_analysis", target: task.task_id});
+          await mutateReview("/api/actions", {action: "start_analysis", target: task.task_id,
+            payload: state.replaceQueued ? {replace_queued: true} : {}});
         }
         review.analysisSubmitting = false;
         await renderManualWorkbench();
@@ -1794,8 +1809,8 @@ async function loadStreamerProfile() {
             `<p><label>${label}<input style="width:100%" data-profile="${key}" value="${htmlEscape(Array.isArray(p[key]) ? p[key].join(",") : p[key])}"></label></p>`,
         )
         .join("")}
-      <p><label><input type="checkbox" id="profile-nightly-batch" aria-describedby="profile-batch-help" ${p.nightly_batch_enabled ? "checked" : ""}> 每晚 23:30 批量分析此主播录播</label></p>
-      <p id="profile-batch-help" class="hint">保存后对新录播生效。候选视频按北京时间 23:30 提交至 MiMo，按批量推理价格计费。23:30 后才完成转封装的录播留到下一晚。</p>
+      <p><label><input type="checkbox" id="profile-nightly-batch" aria-describedby="profile-batch-help" ${p.nightly_batch_enabled ? "checked" : ""}> 每天 00:00 批量分析此主播录播</label></p>
+      <p id="profile-batch-help" class="hint">保存后对新录播生效。北京时间 00:00 集中处理已就绪的录播，每场准备好后即提交 MiMo，按批量推理价格计费。错过零点顺延至下一个零点。</p>
       <p><label for="profile-default-season">默认加入合集</label><select id="profile-default-season" style="width:100%"><option value="">不自动加入合集</option>${p.default_season ? `<option value="${htmlEscape(JSON.stringify(p.default_season))}" selected>${htmlEscape(p.default_season.title || `合集 ${p.default_season.id}`)} / ${htmlEscape(p.default_season.section_title || `小节 ${p.default_season.section_id}`)}</option>` : ''}</select></p>
       <button id="profile-season-load" type="button" class="btn btn-secondary btn-sm">读取我的合集</button><p id="profile-season-message" role="status" class="hint">用于该主播新建的手动切片和自动切片；单条切片可修改或清空。已有片段保留原选择，投稿前再次验证合集。</p>
       <div class="subtitle-preset-picker">${subtitlePresetSelectHTML('profile-subtitle-preset', p.default_subtitle_style, {inherit: true})}<p class="hint">保存档案后，该主播以后的手动切片和自动切片默认使用所选样式。已有片段保留原样式；单条切片仍可单独修改。</p><div id="profile-subtitle-preview">${subtitlePresetSampleHTML()}</div></div>

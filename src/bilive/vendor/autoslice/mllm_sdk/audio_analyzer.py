@@ -11,6 +11,8 @@ import tempfile
 import threading
 import time
 from collections import Counter
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +32,37 @@ _whisper_model = None
 _whisper_model_key: tuple[str, str, str, int] | None = None
 # Serialise Whisper usage so concurrent MiMo workers never share the model.
 _asr_lock = threading.Lock()
+sharing_asr = ContextVar("sharing_asr", default=False)
+
+
+@contextmanager
+def share_nightly_asr():
+    """The serial Worker owns the cache through preflight and all recording jobs."""
+    token = sharing_asr.set(True)
+    try:
+        yield
+    finally:
+        sharing_asr.reset(token)
+        if _whisper_model is not None:
+            unload_asr_models()
+
+
+@contextmanager
+def probe_model(model_path, compute_type, cpu_threads):
+    """Only a successful CUDA probe may populate the nightly cache."""
+    from faster_whisper import WhisperModel
+    global _whisper_model, _whisper_model_key
+    threads = max(1, int(cpu_threads))
+    key = (model_path, "cuda", compute_type, threads)
+    with _asr_lock:
+        if sharing_asr.get() and _whisper_model_key == key and _whisper_model is not None:
+            yield _whisper_model
+            return
+        model = WhisperModel(model_path, device="cuda", compute_type=compute_type, cpu_threads=threads)
+        yield model
+        if sharing_asr.get():
+            _whisper_model, _whisper_model_key = model, key
+
 
 _EXCITED_WORDS = re.compile(r"哈哈|好棒|太强了|厉害|牛逼|太好了|开心|666|绝了")
 _FILLER_WORDS = re.compile(r"嗯|额|然后|就是|那个|这个|一个|的话|对吧")

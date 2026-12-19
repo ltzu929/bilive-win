@@ -8,6 +8,36 @@ from bilive.worker.preflight import check_action
 from bilive.vendor.asr_preflight import _check_cuda_asr_runtime
 
 
+def test_midnight_probe_shares_the_model_and_releases_on_interruption(tmp_path, monkeypatch):
+    import pytest
+    from bilive.vendor.autoslice.mllm_sdk import audio_analyzer as audio
+    calls = []
+
+    class Model:
+        def __init__(self, *args, **kwargs):
+            calls.append('load')
+
+        def transcribe(self, *args, **kwargs):
+            calls.append('probe' if 'max_new_tokens' in kwargs else 'transcribe')
+            return iter([]), SimpleNamespace(language='zh')
+
+    monkeypatch.setattr(audio, '_whisper_model', None)
+    monkeypatch.setattr(audio, '_whisper_model_key', None)
+    monkeypatch.setattr(audio, 'release_gpu_memory', lambda: calls.append('release'))
+    monkeypatch.setattr(audio, 'configure_cuda_dll_search_paths', lambda: [])
+    monkeypatch.setattr('bilive.vendor.asr_preflight._configure_cuda_dll_search_paths', lambda: None)
+    monkeypatch.setitem(sys.modules, 'faster_whisper', SimpleNamespace(WhisperModel=Model))
+    monkeypatch.setitem(sys.modules, 'ctranslate2', SimpleNamespace(
+        get_cuda_device_count=lambda: 1, get_supported_compute_types=lambda _: {'float16'}))
+    with pytest.raises(InterruptedError), audio.share_nightly_asr():
+        assert _check_cuda_asr_runtime(str(tmp_path), 'float16', 2)[0]
+        audio.transcribe_audio_whisper('fake.wav', model_size=str(tmp_path), device='cuda',
+                                       compute_type='float16', cpu_threads=2)
+        raise InterruptedError
+    assert calls == ['load', 'probe', 'transcribe', 'release']
+    assert audio._whisper_model is None and not audio.sharing_asr.get()
+
+
 def test_cuda_failure_stays_pending_and_can_recover(tmp_path,monkeypatch):
     import bilive.vendor.asr_preflight as runtime
     from bilive.domain.models import task_id_from_source_relpath
