@@ -9,6 +9,7 @@ from pathlib import Path
 from bilive.domain.models import ActionJobStatus, SubtitleLine, clamp_subtitle_times, segment_id_from_source_and_range
 from bilive.jobs.action_jobs import ActionConflict, ActionJobStore
 from bilive.media.finalize import Finalizer, PipelineError
+from bilive.media.publication import stage_render
 from bilive.media.subtitle_store import SubtitleStore
 from bilive.media.editorial import feedback, record_edit, snapshot
 from bilive.upload.queue import UploadQueue
@@ -566,17 +567,11 @@ class Workbench:
         self.save(s)
         try:
             with timed_stage(s,'stage'):
-                from bilive.media.publication import generate_default_cover
-                selected = s.get('selected_cover')
-                s['cover_path'] = selected if selected and Path(selected).is_file() else str(generate_default_cover(Path(result.final_path)))
-                self.uploads.stage(result.final_path, title=s["title"], description=s.get('description', ''),
-                                   tags=s.get('tags', []), tid=s.get('tid'), cover_path=s['cover_path'],
-                                   topic=s.get('topic'), season=s.get('season'), dynamic=s.get('dynamic', ''))
+                stage_render(self.uploads, s, result.final_path, selected_cover=s.get('selected_cover'))
         except Exception:
             self.save(s)
             raise
-        s.update(state="awaiting_publish", final_path=result.final_path,
-                 final_revision=s["revision"], decision='manual_keep')
+        s['decision'] = 'manual_keep'
         self.save(s)
         return {"ok": True, "final_path": result.final_path, "revision": s["revision"],
                 "upload_stage": "staged"}

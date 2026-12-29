@@ -6,6 +6,52 @@ import pytest
 from test_manual_workbench import env, create, subtitles, finalize
 
 
+@pytest.mark.parametrize("cover", ["selected", "missing", "default"])
+def test_new_render_only_stages_metadata_and_preserves_valid_manual_cover(tmp_path, monkeypatch, cover):
+    from bilive.db.conn import init_upload_db
+    from bilive.media import publication
+    from bilive.upload.queue import UploadQueue
+    db = tmp_path / 'queue.db'
+    init_upload_db(db)
+    queue = UploadQueue(db)
+    final = tmp_path / 'final.mp4'
+    selected = tmp_path / 'selected.jpg'
+    default = tmp_path / 'cover.jpg'
+    generated = []
+    if cover == 'selected':
+        selected.touch()
+    monkeypatch.setattr(publication, 'generate_default_cover', lambda path: generated.append(path) or default)
+    segment = dict(title='片段', description='简介', tags=['聊天'], tid=17, revision=4,
+                   dynamic='动态', publish_approval=False,
+                   topic={'id': 12, 'name': '测试话题', 'mission_id': 34},
+                   season={'id': 56, 'title': '测试合集', 'section_id': 78, 'section_title': '正片'})
+    publication.stage_render(queue, segment, str(final),
+                             selected_cover=None if cover == 'default' else str(selected))
+    row = queue.get_by_path(str(final))
+    assert row['stage'] == 'staged' and queue.claim_next() is None
+    assert segment['state'] == 'awaiting_publish' and not segment['publish_approval']
+    assert segment['final_revision'] == 4 and segment['final_path'] == str(final)
+    assert generated == ([] if cover == 'selected' else [final])
+    assert row['cover_path'] == segment['cover_path'] == str(selected if cover == 'selected' else default)
+    for key in ('title', 'description', 'tid', 'dynamic'):
+        assert row[key] == segment[key]
+    for key in ('tags', 'topic', 'season'):
+        assert json.loads(row[key]) == segment[key]
+
+
+def test_manual_queue_failure_keeps_render_without_approval(env, monkeypatch):
+    c, worker, wb, queue = env
+    s = subtitles(c, create(c))
+    def reject_stage(*args, **kwargs):
+        raise ValueError('isolated queue failure')
+    monkeypatch.setattr(queue, 'stage', reject_stage)
+    wb.submit('finalize', s['segment_id'], s['revision'])
+    assert worker.run_once()
+    saved = wb.detail(s['segment_id'])
+    assert saved['state'] == 'staging_failed' and Path(saved['generated_path']).is_file()
+    assert not saved['final_valid'] and not saved['publish_approval'] and queue.claim_next() is None
+
+
 def test_manual_final_inherits_streamer_collection_and_explicit_clear_survives_reburn(env):
     from bilive.vendor.streamer_profiles import patch_streamer_profile, read_streamer_profile
     c, worker, wb, queue = env

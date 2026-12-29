@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -79,6 +80,22 @@ def test_prepare_apply_and_reopen_do_not_repeat_work(batch, monkeypatch):
     assert history['batch_stage'] == 'completed'
     parts[0].unlink()
     assert pipeline.apply_batch(source, TASK, folder, rows) == result
+
+
+def test_auto_stage_failure_keeps_render_for_manual_review(batch, monkeypatch):
+    pipeline, folder, calls = batch
+    source = 'session.mp4'
+    pipeline.prepare_batch(source, TASK, folder)
+    def reject_stage(*args, **kwargs):
+        raise ValueError('isolated queue failure')
+    monkeypatch.setattr(pipeline.workbench.uploads, 'stage', reject_stage)
+    result = pipeline.apply_batch(source, TASK, folder, {calls[0]: response(calls[0], [clip()])})
+    sid, = result['segments']
+    segment = pipeline.workbench.detail(sid)
+    assert segment['state'] == 'needs_review' and segment['processing_stage'] == 'stage'
+    assert segment['processing_error'] == 'ValueError' and Path(segment['generated_path']).is_file()
+    assert not segment['final_valid'] and not segment['publish_approval']
+    assert pipeline.workbench.uploads.claim_next() is None
 
 
 def test_preserves_previous_manual_segment_and_source_version(batch):

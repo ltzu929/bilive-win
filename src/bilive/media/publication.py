@@ -53,6 +53,20 @@ def defaults_for_segment(wb, rel: str, title: str, description='', tags=None, se
     return result
 
 
+def stage_render(uploads, segment: dict, final_path: str, *, selected_cover: str | None = None) -> None:
+    """Stage a newly rendered file. Approval remains a separate manual action."""
+    cover = selected_cover if selected_cover and Path(selected_cover).is_file() else str(
+        generate_default_cover(Path(final_path)))
+    segment['cover_path'] = cover
+    uploads.stage(
+        final_path, title=segment['title'], description=segment.get('description', ''),
+        tags=segment.get('tags', []), tid=segment.get('tid'), cover_path=cover,
+        topic=segment.get('topic'), season=segment.get('season'), dynamic=segment.get('dynamic', ''),
+    )
+    # An unsuccessful queue write must never expose this render as ready for approval.
+    segment.update(state='awaiting_publish', final_path=final_path, final_revision=segment['revision'])
+
+
 def generate_default_cover(final: Path) -> Path:
     from bilive.media.process import run_media_command
     cover = final.with_name('cover.jpg')

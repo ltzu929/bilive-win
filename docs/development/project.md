@@ -63,6 +63,8 @@ Bilive 在 Windows 本机完成直播录制、弹幕选段、字幕制作与人�
 
 ## 发布与回收
 
+自动出片和手动重烧都通过 [stage_render](../../src/bilive/media/publication.py) 选取封面、暂存投稿资料，再关联当前成片版本。手动重烧优先保留仍然存在的自选封面。暂存失败时，自动流程将片段交回人工复核，手动流程保留生成文件并记录 `staging_failed`，两条路径都不会自动批准投稿。
+
 生成成片后，队列记录为 `staged`。首次批准通常依次进入 `queued → uploading → uploaded → publishing → published`。保有远端文件名的重试可以复用已上传媒体，避免重复传输。任务失败或取消在队列单独展示，B 站审核、公开展示和收益要到平台核对。[状态定义](../../src/bilive/domain/models.py) · [消费者](../../src/bilive/upload/consumer.py)
 
 发送投稿请求前，消费者先持久化 `publishing`。响应超时、响应不完整、成功结果未能落库或重启后仍在此阶段的记录转为 `unconfirmed`，暂停重试和相关回收。人工核实后可补录 BV 号，或者确认未投稿并复用已上传媒体。核对操作校验队列状态和该次待核对记录的 `updated_at`，避免旧页面重复提交。详见[投稿结果核对](submission-editor.md#核对投稿结果)。
