@@ -140,10 +140,11 @@ async function renderHome() {
   const activity = Promise.all([
     roomDirectory(),
     reviewAPI("/api/uploads?stage=failed&limit=1").catch(() => null),
+    reviewAPI("/api/uploads?stage=unconfirmed&limit=1").catch(() => null),
     readAllPages("/api/uploads?stage=published", current).catch(() => null),
     readAllPages("/api/recordings", current).catch(() => null),
   ]);
-  activity.then(([rooms, failed, published, recordings]) => {
+  activity.then(([rooms, failed, unconfirmed, published, recordings]) => {
     if (!current()) return;
     const events = [];
     const add = (url, ico, text, when) =>
@@ -151,8 +152,9 @@ async function renderHome() {
         `<a href="${url}">${icon(ico)}<span>${htmlEscape(text)}</span><small>${htmlEscape(when)}</small></a>`,
       );
     if (!rooms) add("#/live", "alert-circle", "暂时无法读取直播间状态", "查看直播间");
-    if (failed?.total)
-      add("#/publish?tab=failed", "alert-circle", `${failed.total} 条投稿任务需要核对`, "查看任务");
+    const attention = (failed?.total || 0) + (unconfirmed?.total || 0);
+    if (attention)
+      add("#/publish?tab=failed", "alert-circle", `${attention} 条投稿任务需要核对`, "查看任务");
     for (const r of rooms || []) {
       if (r.task_status?.running_status === "recording")
         add(
@@ -223,7 +225,7 @@ const clipTabs = [
 function clipGroup(s) {
   if (s.state === "dropped") return "dropped";
   if (s.state === "published") return "published";
-  if (["failed", "cancelled"].includes(s.state)) return "edit";
+  if (["failed", "cancelled", "unconfirmed"].includes(s.state)) return "edit";
   if (s.active_job || s.publish_approval || ["queued", "uploading", "uploaded", "publishing"].includes(s.state))
     return "busy";
   return reviewable(s) ? "ready" : "edit";

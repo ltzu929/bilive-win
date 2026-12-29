@@ -28,6 +28,14 @@ const ready = {
   publish_approval: false,
 };
 
+test("unknown submission requires attention and is not offered for another approval", () => {
+  const ctx = studio();
+  const clip = {...ready, state:"unconfirmed", publish_approval:true};
+  assert.equal(ctx.reviewable(clip), false);
+  assert.equal(ctx.clipGroup(clip), "edit");
+  assert.ok(vm.runInContext('uploadGroups.all.includes("unconfirmed") && uploadGroups.failed.includes("unconfirmed")',ctx));
+});
+
 test("home only offers valid, idle staged finals and skips stale or missing items", async () => {
   const ctx = studio();
   const rows = [

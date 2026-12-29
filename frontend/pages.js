@@ -5,6 +5,7 @@ const uploadLabels = {
   uploading: "上传中",
   uploaded: "媒体已上传",
   publishing: "投稿中",
+  unconfirmed: "投稿待核对",
   published: "已发布",
   failed: "失败 / 需核对",
   cancelled: "已取消",
@@ -24,12 +25,13 @@ const uploadGroups = {
     "uploading",
     "uploaded",
     "publishing",
+    "unconfirmed",
     "failed",
   ],
   waiting: ["staged"],
   processing: ["queued", "uploading", "uploaded", "publishing"],
   published: ["published"],
-  failed: ["failed"],
+  failed: ["unconfirmed", "failed"],
   cancelled: ["cancelled"],
 };
 const publicationView = { tab: "all", offset: 0, selected: null, items: [] };
@@ -41,7 +43,7 @@ const sourceTitle = (value) => fileName(value).replace(/\.mp4$/i, "");
 const uploadTone = (r) =>
   r.stage === 'cancelled' ? 'muted' : r.stage === "published"
     ? "green"
-    : ["staged", "failed"].includes(r.stage)
+    : ["staged", "failed", "unconfirmed"].includes(r.stage)
       ? "orange"
       : "blue";
 const detailRow = (label, value) =>
@@ -86,9 +88,10 @@ async function renderPublish() {
         lists = [...lists, ...otherLists].map(items => items.filter(row => uploadGroups[publicationView.tab].includes(row.stage)));
       }
     }
+    const priority = r => uploadGroups.failed.includes(r.stage) ? 0 : r.stage === "staged" ? 2 : 1;
     publicationView.items = lists
       .flat()
-      .sort((a, b) => (a.stage === "failed" ? 0 : a.stage === "staged" ? 2 : 1) - (b.stage === "failed" ? 0 : b.stage === "staged" ? 2 : 1) || Number(b.id) - Number(a.id));
+      .sort((a, b) => priority(a) - priority(b) || Number(b.id) - Number(a.id));
     if (segmentId) {
       const selected = publicationView.items.find(row => row.segment_id === segmentId);
       if (selected) {
@@ -101,7 +104,7 @@ async function renderPublish() {
       Math.max(0, Math.ceil(publicationView.items.length / 20) - 1) * 20,
     );
     if (!publicationView.items.some((r) => r.id === publicationView.selected))
-      publicationView.selected = publicationView.items.find(r => r.stage==="failed")?.id ?? null;
+      publicationView.selected = publicationView.items.find(r => uploadGroups.failed.includes(r.stage))?.id ?? null;
     drawPublish();
   } catch (e) {
     if (current()) pageError("发布管理", e, renderPublish);
@@ -112,7 +115,8 @@ function drawPublish() {
     rows = view.items.slice(view.offset, view.offset + 20),
     row = view.items.find((r) => r.id === view.selected);
   savePageScroll("publish");
-  const progress = r => r.stage==="failed" ? (r.remote_filename ? "媒体已上传，投稿需核对" : "上传失败") :
+  const progress = r => r.stage==="unconfirmed" ? "已暂停，请核对创作中心" :
+    r.stage==="failed" ? (r.remote_filename ? "媒体已上传，投稿需核对" : "上传失败") :
     r.stage==="staged" ? "等待人工确认" : r.stage==="published" ? (r.bvid||"投稿完成") :
     r.stage==="cancelled" ? "本地任务已停止" : r.remote_filename ? "视频已上传" : "等待上传完成";
   const renderRow = r => {
@@ -180,6 +184,45 @@ function uploadErrorText(row) {
   if (row.last_error === "authentication unavailable") return "B 站登录状态不可用，已暂停处理，请检查设置中的登录状态。";
   return row.last_error;
 }
+function bindSubmissionCheck(r, section) {
+  section.insertAdjacentHTML('beforebegin', `<section class="detail-section">
+    <h3>核对投稿结果</h3>
+    <p>未收到明确结果，已停止自动重试。请在
+    <a href="https://member.bilibili.com/platform/upload-manager/article" target="_blank" rel="noopener">创作中心</a>
+    核对标题和视频。若仍在处理或无法确定，请稍后再查。</p>
+    <label>已找到稿件的 BV 号 <input id="checked-bvid" placeholder="BV…" maxlength="12" autocomplete="off"></label>
+    <div class="detail-actions">
+      <button type="button" id="checked-published" class="btn btn-primary">确认已投稿</button>
+      <button type="button" id="checked-repost" class="btn btn-secondary">已核实未投稿，重新提交</button>
+    </div><p id="checked-result" role="status"></p></section>`);
+  const input = byId('checked-bvid'), found = byId('checked-published'), repost = byId('checked-repost');
+  async function resolve(foundPost) {
+    const bvid = input.value.trim();
+    if (foundPost && !/^BV[0-9A-Za-z]{10}$/.test(bvid))
+      return setMessage('checked-result', '请输入创作中心显示的完整 BV 号。');
+    if (!foundPost && bvid) return setMessage('checked-result', '已填写 BV 号，请先核对，不要重复提交。');
+    if (!confirm(foundPost ? `将《${r.title}》标记为已投稿（${bvid}），不会再次提交。确认吗？`
+      : `仅在确认创作中心没有《${r.title}》时继续。将复用已上传的视频再次投稿，是否继续？`)) return;
+    found.disabled = repost.disabled = true;
+    try {
+      await reviewAPI('/api/uploads/confirm-submission', {
+        video_path: r.video_path, updated_at: r.updated_at,
+        outcome: foundPost ? 'published' : 'not_found', bvid: bvid || null,
+      });
+      if (!section.isConnected) return;
+      const tab = foundPost ? 'published' : 'all';
+      historyReplaceTab('publish', tab);
+      publicationView.tab = tab;
+      await renderPublish();
+    } catch (error) {
+      if (!section.isConnected) return;
+      setMessage('checked-result', error.message);
+      found.disabled = repost.disabled = false;
+    }
+  }
+  found.onclick = () => resolve(true);
+  repost.onclick = () => resolve(false);
+}
 function bindPublishDetail(r) {
   if (!r) return;
   const firstSection = document.querySelector('.detail-panel .detail-section');
@@ -201,6 +244,11 @@ function bindPublishDetail(r) {
     }
   }
   const cancellable = ['staged', 'queued', 'uploaded', 'failed'].includes(r.stage);
+  if (firstSection && r.stage === 'unconfirmed') {
+    bindSubmissionCheck(r, firstSection);
+    document.getElementById('upload-retry')?.remove();
+    return;
+  }
   if (firstSection && r.stage !== 'published') {
     const controls = r.stage === 'cancelled'
       ? '<p class="hint">已取消后续上传和发布，成片与已有上传结果仍保留。取消不会撤回 B 站稿件。</p>'

@@ -155,6 +155,7 @@ const reviewStates = {
   uploading: "上传中",
   uploaded: "已上传，等待投稿",
   publishing: "投稿中",
+  unconfirmed: "投稿待核对",
   published: "已发布",
   failed: "发布失败",
   dropped: "已废弃",

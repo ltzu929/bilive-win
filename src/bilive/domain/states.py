@@ -39,20 +39,24 @@ UPLOAD_TRANSITIONS: dict[str, set[str]] = {
     UploadStage.STAGED: {UploadStage.QUEUED},
     UploadStage.QUEUED: {UploadStage.UPLOADING},
     UploadStage.UPLOADING: {
+        UploadStage.PUBLISHING,
         UploadStage.UPLOADED,
         UploadStage.FAILED,
         UploadStage.QUEUED,
     },
     UploadStage.UPLOADED: {
+        UploadStage.UPLOADING,
         UploadStage.PUBLISHING,
         UploadStage.FAILED,
         UploadStage.UPLOADED,
     },
     UploadStage.PUBLISHING: {
+        UploadStage.UNCONFIRMED,
         UploadStage.PUBLISHED,
         UploadStage.FAILED,
         UploadStage.UPLOADED,
     },
+    UploadStage.UNCONFIRMED: {UploadStage.PUBLISHED, UploadStage.UPLOADED},
     UploadStage.PUBLISHED: set(),
     UploadStage.FAILED: {UploadStage.QUEUED, UploadStage.UPLOADED},
 }

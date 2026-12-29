@@ -507,7 +507,7 @@ class Workbench:
                 row = self.uploads.get_by_path(s['final_path']) if s.get('final_path') else None
                 recovering = (s.get('approval_job_id') == job.job_id
                               and s.get('approval_revision') == s['revision'])
-                if recovering and row and row['stage'] in {'queued','uploading','uploaded','publishing','published','failed'}:
+                if recovering and row and row['stage'] in {'queued','uploading','uploaded','publishing','unconfirmed','published','failed'}:
                     # This exact validated job activated the queue before a crash.
                     # Never activate it twice or require a cleaned published file.
                     s.update(publish_approval=True,state=row['stage'])

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from bilive.db.conn import DatabaseUnavailable, open_connection, require_table, migrate_upload_columns
@@ -181,7 +182,7 @@ class UploadQueue:
             ).fetchone()
             if row is None:
                 raise ValueError("upload row not found")
-            if row["stage"] in {UploadStage.UPLOADING.value, UploadStage.PUBLISHING.value}:
+            if row["stage"] in {'uploading', 'publishing', 'unconfirmed'}:
                 raise ValueError(f"cannot withdraw while {row['stage']}")
             if row["stage"] == UploadStage.PUBLISHED.value:
                 raise ValueError("published row is immutable")
@@ -260,12 +261,19 @@ class UploadQueue:
         finally:
             conn.close()
 
-    def mark_published(self, video_path: str, bvid: str, aid: int | None = None) -> dict:
+    def mark_published(self, video_path: str, bvid: str, aid: int | None = None,
+                       *, confirmation: str | None = None) -> dict:
         if not bvid:
             raise ValueError("published requires valid bvid")
         now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         conn = self._conn()
         try:
+            if confirmation is not None:
+                conn.execute("BEGIN IMMEDIATE")
+                self._require_confirmation(conn, video_path, confirmation)
+                if conn.execute("SELECT 1 FROM upload_queue WHERE bvid=? AND video_path<>?",
+                                (bvid, video_path)).fetchone():
+                    raise ValueError("该 BV 号已关联其他投稿，请重新核对")
             conn.execute(
                 "UPDATE upload_queue SET stage=?, bvid=?, aid=COALESCE(?,aid), updated_at=?, published_at=COALESCE(published_at,?), "
                 "last_error=NULL, season_status=CASE WHEN season IS NOT NULL THEN COALESCE(season_status,'pending') END WHERE video_path=?",
@@ -273,7 +281,8 @@ class UploadQueue:
             )
             conn.execute(
                 "INSERT INTO upload_history (video_path, stage, detail, created_at) VALUES (?,?,?,?)",
-                (video_path, UploadStage.PUBLISHED.value, f"bvid={bvid}", now),
+                (video_path, UploadStage.PUBLISHED.value,
+                 f"人工核对 bvid={bvid}" if confirmation is not None else f"bvid={bvid}", now),
             )
             conn.commit()
             return self.get_by_path(video_path) or {}
@@ -296,7 +305,7 @@ class UploadQueue:
         conn = self._conn()
         try:
             changed = conn.execute("UPDATE upload_queue SET stage='publishing' WHERE video_path=? "
-                                   "AND stage IN ('uploaded','publishing') AND remote_filename IS NOT NULL",
+                                   "AND stage IN ('uploaded','uploading') AND remote_filename IS NOT NULL",
                                    (video_path,)).rowcount
             if changed != 1:
                 raise ValueError("media upload not confirmed")
@@ -356,12 +365,11 @@ class UploadQueue:
             if row is None:
                 conn.execute("ROLLBACK")
                 return None
-            conn.execute(
-                "UPDATE upload_queue SET stage=?, updated_at=? WHERE id=?",
-                ("publishing" if row["remote_filename"] else "uploading", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), row["id"]),
-            )
+            # Only mark publishing immediately before sending the irreversible request.
+            conn.execute("UPDATE upload_queue SET stage='uploading', updated_at=? WHERE id=?",
+                         (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), row["id"]))
             conn.execute("COMMIT")
-            return dict(row) | {"stage": "publishing" if row["remote_filename"] else "uploading"}
+            return dict(row) | {"stage": "uploading"}
         finally:
             conn.close()
 
@@ -375,14 +383,58 @@ class UploadQueue:
         finally:
             conn.close()
 
+    def hold_submission(self, video_path: str | None, error: str) -> int:
+        """With the uploader lock held, quarantine one uncertain POST or all interrupted POSTs."""
+        stamp = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        conn = self._conn()
+        try:
+            cur = conn.execute(
+                "UPDATE upload_queue SET stage='unconfirmed',updated_at=?,last_error=?,"
+                "next_attempt_at=NULL,attempts=attempts+1 WHERE stage='publishing' "
+                "AND (? IS NULL OR video_path=?)", (stamp, error, video_path, video_path))
+            if cur.rowcount:
+                conn.execute("INSERT INTO upload_history (video_path,stage,detail,created_at) "
+                             "SELECT video_path,stage,last_error,updated_at FROM upload_queue "
+                             "WHERE stage='unconfirmed' AND updated_at=?", (stamp,))
+            conn.commit()
+            return cur.rowcount
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _require_confirmation(conn, video_path: str, confirmation: str) -> None:
+        # A stale browser tab must not resolve a later timeout of the same video.
+        if not conn.execute("SELECT 1 FROM upload_queue WHERE video_path=? AND stage='unconfirmed' "
+                            "AND updated_at=?", (video_path, confirmation)).fetchone():
+            raise ValueError("投稿状态已变化，请刷新后重新核对")
+
+    def resume_submission(self, video_path: str, confirmation: str) -> dict:
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        conn = self._conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            self._require_confirmation(conn, video_path, confirmation)
+            changed = conn.execute("UPDATE upload_queue SET stage='uploaded',attempts=0,last_error=NULL,"
+                                   "next_attempt_at=NULL,updated_at=? WHERE video_path=? AND remote_filename<>''",
+                                   (now, video_path)).rowcount
+            if not changed:
+                raise ValueError("缺少已上传的媒体标识，无法重新投稿")
+            conn.execute("INSERT INTO upload_history (video_path,stage,detail,created_at) VALUES (?,?,?,?)",
+                         (video_path, 'uploaded', '人工核对未生成稿件，重新投稿', now))
+            conn.commit()
+            return {"stage": "uploaded"}
+        finally:
+            conn.close()
+
     def recover_interrupted(self) -> int:
         """Caller must own the consumer lock before recovering queue state."""
+        held = self.hold_submission(None, "投稿过程中断，请核对 B 站创作中心")
         conn = self._conn()
         try:
             cur = conn.execute("UPDATE upload_queue SET stage=CASE WHEN remote_filename IS NULL OR remote_filename='' "
-                               "THEN 'queued' ELSE 'uploaded' END WHERE stage IN ('uploading','publishing')")
+                               "THEN 'queued' ELSE 'uploaded' END WHERE stage='uploading'")
             conn.commit()
-            return cur.rowcount
+            return held + cur.rowcount
         finally:
             conn.close()
 
@@ -402,6 +454,8 @@ class UploadQueue:
             row = conn.execute("SELECT * FROM upload_queue WHERE video_path=?", (video_path,)).fetchone()
             if row is None:
                 raise ValueError("upload row missing")
+            if row["stage"] not in {"uploading", "uploaded", "publishing"}:
+                return {"stage": row["stage"], "attempts": row["attempts"]}
             attempts = row["attempts"] + 1
             stage = "failed" if attempts >= max_attempts else ("uploaded" if row["remote_filename"] else "queued")
             conn.execute("UPDATE upload_queue SET stage=?,attempts=?,last_error=?,next_attempt_at=? WHERE video_path=?",

@@ -63,6 +63,8 @@ Bilive 在 Windows 本机完成直播录制、弹幕选段、字幕制作与人�
 
 生成成片后，队列记录为 `staged`。首次批准通常依次进入 `queued → uploading → uploaded → publishing → published`。保有远端文件名的重试可以复用已上传媒体，避免重复传输。任务失败或取消在队列单独展示，B 站审核、公开展示和收益要到平台核对。[状态定义](../../src/bilive/domain/models.py) · [消费者](../../src/bilive/upload/consumer.py)
 
+发送投稿请求前，消费者先持久化 `publishing`。响应超时、响应不完整、成功结果未能落库或重启后仍在此阶段的记录转为 `unconfirmed`，暂停重试和相关回收。人工核实后可补录 BV 号，或者确认未投稿并复用已上传媒体。核对操作校验队列状态和该次待核对记录的 `updated_at`，避免旧页面重复提交。详见[投稿结果核对](submission-editor.md#核对投稿结果)。
+
 源录播回收和成片清理共用保留期配置，针对不同文件执行：
 
 - **源录播。** 检查覆盖 MP4，以及未成功转封装的遗留 FLV。保留期按场次起算。所有保留片段都已投稿时，按最后一次投稿时间加 `published_hours`。部分投稿的场次也保留已发布片段的窗口。到期时核对录制、活动任务和手动保留状态，冻结清单后交给 Worker 移入 Windows 回收站并逐项记录结果。[源录播生命周期](../../src/bilive/lifecycle/review.py)

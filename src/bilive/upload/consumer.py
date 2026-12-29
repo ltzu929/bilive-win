@@ -51,6 +51,8 @@ class UploadConsumer:
         if not metadata["title"].strip():
             self.queue.mark_failed(path, "upload title required")
             return self._status({"status":"failed","error":"upload title required"})
+        submission_pending = False
+        confirmed_bvid = None
         try:
             topic = json.loads(claimed['topic']) if claimed.get('topic') else None
             season = json.loads(claimed['season']) if claimed.get('season') else None
@@ -90,17 +92,20 @@ class UploadConsumer:
             if cover_url:
                 metadata['cover'] = cover_url
             self.queue.mark_publishing(path)
+            submission_pending = True
             response = self.client.submit_uploaded_video(remote,metadata)
-            if not isinstance(response,dict):
+            if not isinstance(response,dict) or type(response.get('code')) is not int:
                 raise RuntimeError('B 站投稿返回格式无效，请核对创作中心投稿记录')
-            if response.get('code') != 0:
-                code = response.get('code', '缺失')
+            code = response['code']
+            if code != 0:
+                submission_pending = False  # Explicit rejection, safe to retry.
                 message = response.get('message') or response.get('msg') or '未返回错误说明'
                 raise RuntimeError(f'B 站投稿失败（错误码 {code}）：{str(message)[:500]}')
             data = response.get("data")
             bvid = data.get("bvid") if isinstance(data,dict) else None
-            if not isinstance(bvid,str) or not bvid.strip():
+            if not isinstance(bvid,str) or not bvid.startswith('BV') or not bvid[2:].strip():
                 raise RuntimeError('B 站返回投稿成功但缺少 BV 号，请核对创作中心投稿记录')
+            confirmed_bvid = bvid
             aid = data.get('aid')
             self.queue.mark_published(path,bvid,aid if type(aid) is int and aid > 0 else None)
         except Exception as exc:
@@ -108,6 +113,16 @@ class UploadConsumer:
             for value in getattr(self.client,"cookies",{}).values():
                 if value:
                     message = message.replace(value,"[redacted]")
+            if submission_pending:
+                if confirmed_bvid:
+                    message = f'平台返回 {confirmed_bvid}，本地记录未确认。' + message
+                if self.queue.hold_submission(path, message):
+                    return self._status({"status":"unconfirmed","error":message})
+                # The commit may have succeeded even if reading back the row failed.
+                saved = self.queue.get_by_path(path)
+                if saved and saved['stage'] == 'published':
+                    return self._status({"status":"published","bvid":saved["bvid"]})
+                raise
             outcome = self.queue.schedule_retry(path,message,self.settings.max_attempts,
                 self.settings.retry_base*(2**claimed["attempts"]),time.time())
             return self._status({"status":outcome["stage"],"error":message})

@@ -136,6 +136,94 @@ def test_cleanup_failure_never_reposts(setup, monkeypatch):
     assert n["submit"] == 1
 
 
+@pytest.mark.parametrize('response', [None, {}, {'code': False}, {'code': 0, 'data': {}},
+                                      {'code': 0, 'data': {'bvid': 'invalid'}}, TimeoutError()])
+def test_uncertain_post_survives_restart_until_manual_resolution(setup, response):
+    q, video, client, counts, worker = setup
+    path = str(video)
+    q.activate(path)
+    def post(*_):
+        counts['submit'] += 1
+        if isinstance(response, Exception):
+            raise response
+        return response
+    client.submit_uploaded_video = post
+    assert worker.process_one()['status'] == 'unconfirmed'
+    row = q.get_by_path(path)
+    assert row['next_attempt_at'] is None and row['remote_filename'] and video.exists()
+    assert worker.process_one()['status'] == 'idle'
+    for action in (q.manual_retry, q.withdraw, q.cancel, q.activate):
+        with pytest.raises(ValueError):
+            action(path)
+    assert counts == {'upload': 1, 'submit': 1}
+    q.resume_submission(path, row['updated_at'])
+    assert worker.process_one()['status'] == 'unconfirmed'
+    assert counts == {'upload': 1, 'submit': 2}
+    with pytest.raises(ValueError):
+        q.resume_submission(path, row['updated_at'])
+
+
+def test_crash_after_post_intent_never_reposts(setup):
+    q, video, client, counts, worker = setup
+    path = str(video)
+    q.activate(path)
+    def interrupted(*_):
+        assert q.get_by_path(path)['stage'] == 'publishing'
+        raise SystemExit
+    client.submit_uploaded_video = interrupted
+    with pytest.raises(SystemExit):
+        worker.process_one()
+    assert worker.process_one()['status'] == 'idle'
+    assert q.get_by_path(path)['stage'] == 'unconfirmed'
+
+
+@pytest.mark.parametrize('committed', [False, True])
+def test_database_failure_after_remote_success_is_not_retried(setup, monkeypatch, committed):
+    q, video, _, counts, worker = setup
+    path = str(video)
+    q.activate(path)
+    original = q.mark_published
+    def fail(*args):
+        if committed:
+            original(*args)
+        raise OSError('simulated write or read-back failure')
+    monkeypatch.setattr(q, 'mark_published', fail)
+    assert worker.process_one()['status'] == ('published' if committed else 'unconfirmed')
+    assert worker.process_one()['status'] == 'idle'
+    if not committed:
+        assert 'BVtest-result' in q.get_by_path(path)['last_error']
+    assert counts == {'upload': 1, 'submit': 1}
+
+
+def test_confirmation_checks_live_state_and_reuses_media(setup, monkeypatch):
+    import importlib
+    from fastapi.testclient import TestClient
+    api = importlib.import_module('bilive.api.app')
+    q, video, client, counts, worker = setup
+    monkeypatch.setattr(api, 'upload_queue', q)
+    wakes = []
+    monkeypatch.setattr(api.worker_control, 'wake', lambda: wakes.append(True))
+    path = str(video)
+    q.activate(path)
+    client.submit_uploaded_video = lambda *_: {}
+    http = TestClient(api.app)
+    url = '/api/uploads/confirm-submission'
+    assert worker.process_one()['status'] == 'unconfirmed'
+    payload = dict(video_path=path, updated_at=q.get_by_path(path)['updated_at'], outcome='not_found')
+    assert http.post(url, json=payload).status_code == 200
+    assert http.post(url, json=payload).status_code == 409
+    assert worker.process_one()['status'] == 'unconfirmed'
+    payload.update(outcome='published', bvid='BV1234567890')
+    assert http.post(url, json=payload).status_code == 409
+    payload.update(updated_at=q.get_by_path(path)['updated_at'])
+    assert http.post(url, json={**payload, 'bvid': 'invalid'}).status_code == 422
+    assert http.post(url, json={**payload, 'outcome':'not_found'}).status_code == 422
+    assert http.post(url, json=payload).json()['stage'] == 'published'
+    assert q.get_by_path(path)['bvid'] == payload['bvid']
+    assert worker.process_one()['status'] == 'idle'
+    assert counts['upload'] == 1 and wakes == [True]
+
+
 def test_submission_error_keeps_code_message_and_redacts_cookie(setup):
     q, p, client, counts, worker = setup
     client.cookies = {'SESSDATA': 'secret-session-value'}

@@ -142,7 +142,7 @@ class SourceReview:
             raise ActionConflict('source analysis is active')
         for s in self.wb.list(rel):
             row = self.wb.uploads.get_by_path(s['final_path']) if s.get('final_path') else None
-            if row and row['stage'] in {'uploading', 'publishing'}:
+            if row and row['stage'] in {'uploading', 'publishing', 'unconfirmed'}:
                 raise ActionConflict('upload is active')
 
     def active(self, rel: str, current=None):
@@ -354,7 +354,7 @@ class SourceReview:
                 self.check_segments(rel)
                 for s in self.wb.list(rel):
                     row = self.wb.uploads.get_by_path(s['final_path']) if s.get('final_path') else None
-                    if row and row['stage'] in {'uploading', 'publishing'}:
+                    if row and row['stage'] in {'uploading', 'publishing', 'unconfirmed'}:
                         raise ActionConflict('upload is active')
             protected = self.protected()
             if not record['frozen_manifest']:

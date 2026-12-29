@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from bilive.config.settings import RetentionConfig, Settings
+from bilive.jobs.action_jobs import ActionConflict
 from bilive.lifecycle.clip_retention import cleanup_clips
 from bilive.lifecycle.retention import DAY
 from test_source_review import env
@@ -57,7 +58,7 @@ def test_unpublished_output_uses_creation_window_and_replacement_resets_it(clip)
     assert cleanup_clips(wb, stamp + 6 * DAY)[0]['deleted']
 
 
-@pytest.mark.parametrize('stage', ['queued', 'uploaded', 'uploading', 'publishing'])
+@pytest.mark.parametrize('stage', ['queued', 'uploaded', 'uploading', 'publishing', 'unconfirmed'])
 def test_upload_in_progress_is_never_expired(clip, stage):
     wb, _, _, _, path = clip
     os.utime(path, (100, 100))
@@ -69,6 +70,22 @@ def test_upload_in_progress_is_never_expired(clip, stage):
         conn.close()
     assert cleanup_clips(wb, 100 + 30 * DAY) == []
     assert path.exists()
+
+
+def test_uncertain_submission_also_protects_the_source_until_verified(clip):
+    wb, lifecycle, task, segment, path = clip
+    source = segment['source_relpath']
+    wb.uploads.activate(str(path))
+    wb.uploads.claim_next()
+    wb.uploads.mark_uploaded(str(path), 'confirmed-remote')
+    wb.uploads.mark_publishing(str(path))
+    wb.uploads.recover_interrupted()
+    with pytest.raises(ActionConflict, match='upload is active'):
+        lifecycle.check_protection(source, {})
+    assert (wb.videos / source).exists() and path.is_file()
+    row = wb.uploads.get_by_path(str(path))
+    wb.uploads.mark_published(str(path), 'BV1234567890', confirmation=row['updated_at'])
+    lifecycle.check_protection(source, {})
 
 
 @pytest.mark.parametrize('protection', ['disabled', 'manual', 'pending', 'processing'])

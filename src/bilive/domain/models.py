@@ -39,6 +39,7 @@ class UploadStage(str, Enum):
     UPLOADING = "uploading"
     UPLOADED = "uploaded"
     PUBLISHING = "publishing"
+    UNCONFIRMED = "unconfirmed"
     PUBLISHED = "published"
     FAILED = "failed"
 

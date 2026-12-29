@@ -662,6 +662,28 @@ def cancel_upload(req: UploadRetryRequest) -> dict[str, Any]:
         raise HTTPException(status_code=409, detail=str(exc)) from None
 
 
+class SubmissionCheck(BaseModel):
+    video_path: str
+    updated_at: str = Field(min_length=1)
+    outcome: Literal["published", "not_found"]
+    bvid: str | None = Field(None, pattern=r"^BV[0-9A-Za-z]{10}$")
+
+
+@app.post('/api/uploads/confirm-submission')
+def confirm_submission(req: SubmissionCheck):
+    try:
+        if req.outcome == 'published':
+            if not req.bvid:
+                raise HTTPException(422, '请输入核实后的 BV 号')
+            return upload_queue.mark_published(req.video_path, req.bvid, confirmation=req.updated_at)
+        if req.bvid is not None:
+            raise HTTPException(422, '已找到 BV 号时不能重新投稿')
+        result = upload_queue.resume_submission(req.video_path, req.updated_at)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    return accepted_with_wake(result)
+
+
 class SeasonRetryRequest(BaseModel):
     video_path: str
 
