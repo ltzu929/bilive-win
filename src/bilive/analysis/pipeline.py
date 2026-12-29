@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 import xml.etree.ElementTree as ET
+from bisect import bisect_left
 from dataclasses import asdict
 from pathlib import Path
 import threading
@@ -213,6 +214,7 @@ class AnalysisPipeline:
                 'correction': correction}
 
     def _recall(self, source_relpath, task_id):
+        from bilive.analysis.audience import is_farewell
         source = self.workbench.source(source_relpath)
         duration = _ffprobe_duration(source, [])
         danmaku = read_danmaku(source.with_suffix(".xml"))
@@ -220,9 +222,18 @@ class AnalysisPipeline:
         from bilive.lifecycle.profiles import profile_for_source
         profile = profile_for_source(self.workbench.videos, source_relpath)
         options = profile.get('default_slice_options', {})
-        bursts = detect_bursts([t for t, _ in danmaku], duration, burst_ratio=options.get('burst_ratio', b.ratio),
+        # 排名前排除开场和收尾，短录播每端最多去掉一成。弹幕时间仍相对完整录播。
+        edge = min(600, int(duration / 10))
+        ordered = sorted(danmaku, key=lambda row: row[0])
+        times = [t for t, _ in ordered]
+        def accept_peak(start, end):
+            rows = ordered[bisect_left(times, start):bisect_left(times, end)]
+            return not is_farewell([text.strip() for _, text in rows])
+
+        bursts = detect_bursts(times, duration, burst_ratio=options.get('burst_ratio', b.ratio),
             burst_window=options.get('burst_window', b.window), context=options.get('burst_context', b.context),
-            merge_gap=options.get('burst_merge_gap', b.merge_gap), top_n=options.get('burst_top_n', b.top_n), lag_seconds=b.lag)
+            merge_gap=options.get('burst_merge_gap', b.merge_gap), top_n=options.get('burst_top_n', b.top_n),
+            lag_seconds=b.lag, edge_seconds=edge, accept_peak=accept_peak)
         history = {"source_relpath":source_relpath, "candidates":[], "segments":[], "status":"processing"}
         bindings = []
         for event in bursts:

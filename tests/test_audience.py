@@ -3,7 +3,7 @@ import json
 import pytest
 
 from bilive.analysis import blind
-from bilive.analysis.audience import peak_evidence
+from bilive.analysis.audience import is_farewell, peak_evidence
 from bilive.vendor.autoslice.mllm_sdk.mimo_video import candidate_request_body
 
 
@@ -42,6 +42,13 @@ def test_voice_requests_and_earlier_effects_do_not_crowd_out_later_evidence():
 def test_greetings_mixed_with_real_reactions_are_not_majority():
     text = chat(*(['晚安', '哈哈哈哈'] * 5))
     assert '问候或告别占多数' not in peak_evidence(text, '', 100, 101)
+
+
+def test_farewell_and_reaction_distribution():
+    replies = ['晚安'] * 8 + ['这首歌有什么故事吗', '晚安不是这首歌的歌名吗']
+    assert is_farewell(replies)
+    assert not is_farewell(['辛苦啦', '这是什么动静'])
+    assert not is_farewell(['晚上好', '签到'])
 
 
 def test_anonymous_variant_preserves_reaction_counts_and_late_sound_clues():

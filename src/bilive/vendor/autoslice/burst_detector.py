@@ -82,6 +82,9 @@ def detect_bursts(
     top_n: int = 3,
     lag_seconds: float = 0.0,
     diagnostics_callback: Callable[[dict[str, Any]], None] | None = None,
+    *,
+    edge_seconds: int = 0,
+    accept_peak: Callable[[float, float], bool] | None = None,
 ) -> List[BurstEvent]:
     """弹幕突增检测主函数
 
@@ -96,6 +99,8 @@ def detect_bursts(
         lag_seconds: 弹幕相对真实爆点的滞后补偿（秒）。弹幕密度峰值通常
             比真实爆点晚数秒，切窗锚点前移 lag_seconds 以对齐真实爆点。
             默认 0.0 表示不补偿。
+        edge_seconds: 录播首尾各自排除的秒数，候选窗口也不得越界。
+        accept_peak: 去重和取前几名之前按突增区间筛选。
 
     Returns:
         按 peak_density 降序排列的 BurstEvent 列表
@@ -123,6 +128,9 @@ def detect_bursts(
     )
 
     # 1. 构建 1s 粒度密度序列
+    lower, upper = edge_seconds, video_duration - edge_seconds
+    if edge_seconds:
+        timestamps = [t for t in timestamps if lower <= t < upper]
     density, dur = build_density_series(timestamps, video_duration)
     if not density:
         return []
@@ -146,7 +154,7 @@ def detect_bursts(
     # 4. 标记突增事件（局部密度/基线 ≥ burst_ratio）
     burst_flags = [False] * n
     for i in range(n):
-        if baseline > 0 and local_densities[i] / baseline >= burst_ratio:
+        if lower <= i < upper and baseline > 0 and local_densities[i] / baseline >= burst_ratio:
             burst_flags[i] = True
 
     # 5. 合并相邻突增事件
@@ -193,6 +201,8 @@ def detect_bursts(
     # 6. 为每个突增段找到峰值，生成切片
     events = []
     for seg_start, seg_end in merged:
+        if accept_peak and not accept_peak(seg_start, min(seg_end, upper)):
+            continue
         # 找峰值的弹幕密度（用1s粒度）
         peak_idx = seg_start
         peak_val = 0
@@ -209,16 +219,8 @@ def detect_bursts(
         anchor = max(0.0, peak_time - lag_seconds)
 
         # 切片范围：爆点锚点前后各 context 秒
-        slice_start = max(0.0, anchor - context)
-        slice_end = min(video_duration, anchor + context)
-
-        # 如果靠边缘，向非边缘方向补齐
-        if anchor < context:
-            slice_start = 0.0
-            slice_end = min(video_duration, 2 * context)
-        if anchor + context > video_duration:
-            slice_end = video_duration
-            slice_start = max(0.0, video_duration - 2 * context)
+        slice_start = max(lower, min(anchor - context, upper - 2 * context))
+        slice_end = min(upper, slice_start + 2 * context)
 
         duration = slice_end - slice_start
 
@@ -235,11 +237,8 @@ def detect_bursts(
             danmaku_count=dmk_count,
             baseline_density=baseline,
             local_density=peak_local_density,
-            burst_start=max(0.0, min(float(seg_start), float(video_duration))),
-            burst_end=max(
-                max(0.0, min(float(seg_start), float(video_duration))),
-                min(float(seg_end), float(video_duration)),
-            ),
+            burst_start=max(float(seg_start), slice_start),
+            burst_end=min(float(seg_end), slice_end),
         ))
 
     # 7. 按 peak_density 降序取 top_n

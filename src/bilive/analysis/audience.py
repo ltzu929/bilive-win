@@ -1,12 +1,12 @@
-"""把弹幕峰值还原成可核对的反应。只提供证据，不按词表淘汰候选。"""
+"""统计弹幕峰值，识别集中告别，核对候选中的反应与台词。"""
 from __future__ import annotations
 
 import re
 
 
 _TIMED = re.compile(r'^(\d+(?:\.\d+)?)(?:[–-]\d+(?:\.\d+)?)?s\s+(.+)$')
-_GREETING = re.compile(r'晚安|早安|午安|早上好|晚上好|中午好|下午好|大家好|打卡|签到|'
-                       r'辛苦[啦了哩惹啊呀]|拜拜|掰掰|再见|(?:明天|明晚|晚上|下次|今晚|回头)见')
+_GOODBYE = re.compile(r'晚安|辛苦[啦了哩惹啊呀]|拜拜|掰掰|再见|(?:明天|明晚|晚上|下次|今晚|回头)见')
+_GREETING = re.compile(r'早安|午安|早上好|晚上好|中午好|下午好|大家好|打卡|签到|' + _GOODBYE.pattern)
 _TEST = re.compile(r'测试|试[试下].{0,5}(?:麦|弹幕)|(?:发|刷|扣|打).{0,4}(?:弹幕|个一|个1)|听得[见到]吗|看得[见到]吗')
 _CHECK_IN = re.compile(r'[1１一]+|测试(?:一下)?|能?(?:听|看)(?:得)?(?:见|到)[了啦]?|有[了的]?')
 _LAUGH = re.compile(r'哈{2,}|kusa|hhh|笑死|2333', re.I)
@@ -29,6 +29,10 @@ def _timed_lines(text):
         match = _TIMED.match(line)
         if match:
             yield float(match[1]), match[2].strip()
+
+
+def is_farewell(messages):
+    return sum(len(v) <= 18 and bool(_GOODBYE.search(v)) for v in messages) > len(messages) / 2
 
 
 def peak_evidence(chat, transcript, start, end, *, has_audio=True):

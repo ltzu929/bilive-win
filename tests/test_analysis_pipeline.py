@@ -265,6 +265,24 @@ def run(setup, judge, asr=None):
     return pipeline.run("session.mp4",task_id_from_source_relpath("session.mp4"))
 
 
+@pytest.mark.parametrize('duration,edge', [(8000, 600), (1200, 120)])
+def test_recall_excludes_edges_and_farewells_before_top_n(setup, monkeypatch, duration, edge):
+    settings, wb, fin, _ = setup
+    settings.burst.context = 60
+    settings.burst.top_n = 2
+    chat = ([(edge - 1, '开场')] * 100 + [(duration-edge, '收尾')] * 90 +
+            [(duration/2, '晚安')] * 70 + [(duration/2, '其他')] * 30 +
+            [(edge + 2, '哈哈')] * 40 + [(duration-edge-3, '？')] * 35 +
+            [(duration/2 + i, '闲聊') for i in range(10, 30)])
+    monkeypatch.setattr('bilive.analysis.pipeline.read_danmaku', lambda _: chat[::-1])
+    monkeypatch.setattr('bilive.analysis.pipeline._ffprobe_duration', lambda *_: duration)
+    _, _, _, _, history, bindings = AnalysisPipeline(settings, wb, fin)._recall('session.mp4', 'x')
+    assert [c['peak_time'] for c in history['candidates']] == [edge + 2, duration-edge-3]
+    for event, _, entry in bindings:
+        assert edge <= event.start <= event.peak_time < event.end <= duration-edge
+        assert event.duration == 120 and event.danmaku_count in (40, 35)
+
+
 def test_real_density_candidate_to_multiple_staged_segments(setup):
     out = run(setup, lambda **kw:[result(),result(2,3.5)])
     settings,wb,fin,q = setup
@@ -303,13 +321,16 @@ def test_completed_recording_through_manual_review_publish_and_source_recycle(se
     # lifecycle fixture must qualify as a recording rather than a fragment.
     subprocess.run(['ffmpeg','-y','-stream_loop','-1','-i',str(wb.videos/'session.mp4'),
                     '-t','32','-c','copy','-f','flv',str(flv)],check=True,capture_output=True)
-    (wb.videos/'session.xml').rename(room/'session.xml')
+    # Place the peak inside the extended recording, outside its intro.
+    xml = (wb.videos/'session.xml').rename(room/'session.xml')
+    xml.write_text(xml.read_text(encoding='utf-8').replace('p="2.0,', 'p="12.0,'), encoding='utf-8')
     (wb.videos/'session.mp4').unlink()
     settings.video.min_source_size_mb=0  # Small synthetic fixture only.
     settings.analysis.pre_judge_asr=False
     settings.edit.font_size=26
     pipeline=AnalysisPipeline(settings,wb,fin,judge=lambda **kw:[result()],transcribe=lambda video, **window:
-        {'segments':[{'start':0,'end':1.8,'text':'需要人工修订'}]})
+        {'segments':[{'start':settings.subtitle.padding,'end':settings.subtitle.padding + 1.6,
+                      'text':'需要人工修订'}]})
     recycled=wb.artifacts/'isolated-recycled';recycled.mkdir(parents=True)
     moved=[]
     def move(paths):
