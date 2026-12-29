@@ -3,7 +3,7 @@ import json
 import pytest
 
 from bilive.analysis import blind
-from bilive.analysis.audience import is_farewell, peak_evidence
+from bilive.analysis.audience import checked_evidence, is_farewell, peak_evidence
 from bilive.vendor.autoslice.mllm_sdk.mimo_video import candidate_request_body
 
 
@@ -49,6 +49,19 @@ def test_farewell_and_reaction_distribution():
     assert is_farewell(replies)
     assert not is_farewell(['辛苦啦', '这是什么动静'])
     assert not is_farewell(['晚上好', '签到'])
+    notes = peak_evidence(chat(*replies), '', 100, 101)
+    assert '「晚安」×8' in notes and '原始计数' in notes
+
+
+def test_unique_quoted_cue_reports_wrong_clock_without_changing_claim():
+    transcript = '5.00–6.00s 怎么回事\n106.90–107.92s 然后我就被踹了\n111.00–112.00s 怎么回事'
+    for at in ('66.90s', '01:06', '01:06-01:08主播说「我就点」，紧接着'):
+        evidence = at + '「然后我就被踹了」'
+        result = checked_evidence(evidence, transcript)
+        assert result.startswith(evidence) and '106.90s' in result
+    assert '106.90s' in checked_evidence('01:06-01:08说"我就点"，紧接着"然后我就被踹了"', transcript)
+    for evidence in ('106.90s「然后我就被踹了」', '01:06「怎么回事」', '25s「不存在的句子」'):
+        assert checked_evidence(evidence, transcript) == evidence
 
 
 def test_anonymous_variant_preserves_reaction_counts_and_late_sound_clues():

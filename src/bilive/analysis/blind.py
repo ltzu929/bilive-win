@@ -11,7 +11,7 @@ import time
 from functools import lru_cache
 from pathlib import Path
 
-from bilive.analysis.audience import peak_evidence
+from bilive.analysis.audience import checked_evidence, peak_evidence
 from bilive.domain.models import task_id_from_source_relpath
 from bilive.worker.locks import ProcessLock
 
@@ -29,7 +29,8 @@ GUIDE = (
     '不要把早先无关的同词弹幕串成起因。晚到的解释性弹幕可辅助理解，不能当主播原话、'
     '不能把观众的延伸当事实，也不为纳入弹幕而拖长切点。保留必要铺垫和回扣。'
     '普通故事、观点和画面反应也可独立成立。不要为了凑反转而编造自我打脸或隐含义。'
-    '用一句具体的话解释看点，证据列时间和相关原话或动作。'
+    '用一句具体的话解释看点。证据最多三处，台词用对应字幕行的起始秒数紧接「原话」，'
+    '不换算分秒，不重置时间轴。精选弹幕只补充细节，多数人的反应以峰内原始统计为准。'
 )
 NOISE = re.compile(r'^(?:[\W_哈啊哦呜笑草乐鹅哇嘿嘻泪]+|(?:kusa|233+|666+|hhh+|www+)+|\[.*?\])$', re.I)
 
@@ -131,14 +132,14 @@ def context_for(pipeline, entry, rows, transcript, artist, guidance):
                 selected_chat=select_chat(rows, entry))
 
 
-def card(results):
+def card(results, transcript=''):
     if not results:
         return dict(title='不建议切片', angle=results.empty_reason or '无独立看点', evidence='', span=None)
     r = results[0]
     v = (r.raw_model_response.get('clips') or [{}])[0].get('editorial_suggestion') or {}
     trim = r.suggested_trim
     return dict(title=r.title, angle=v.get('angle') or r.why_viewer_would_watch or r.topic_summary,
-                evidence=v.get('evidence') or r.quality_reason,
+                evidence=checked_evidence(v.get('evidence') or r.quality_reason, transcript),
                 span=[trim.trim_start, trim.trim_end] if trim else None)
 
 
@@ -230,14 +231,14 @@ def record_batch(pipeline, plan, rows, bindings, prepared, folder):
         if not ctx or 'results' not in item:
             continue
         try:
-            cards = {'A': card(item['results'])}
+            cards = {'A': card(item['results'], ctx['candidate_transcript'])}
             usage = {'A': item.get('usage', {})}
             errors = {}
             if cid + '-D' in rows:
                 try:
                     other = parse_batch_result(rows[cid + '-D'], artist=plan['artist'],
                                                model=plan['model'], duration=ctx['candidate_duration'])
-                    cards['D'], usage['D'] = card(other), other.token_usage
+                    cards['D'], usage['D'] = card(other, ctx['candidate_transcript']), other.token_usage
                 except Exception as exc:
                     errors['D'] = type(exc).__name__
             if cards['A']['span'] and ctx['candidate_transcript']:

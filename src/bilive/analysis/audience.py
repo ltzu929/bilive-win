@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 
 _TIMED = re.compile(r'^(\d+(?:\.\d+)?)(?:[–-]\d+(?:\.\d+)?)?s\s+(.+)$')
@@ -35,6 +36,37 @@ def is_farewell(messages):
     return sum(len(v) <= 18 and bool(_GOODBYE.search(v)) for v in messages) > len(messages) / 2
 
 
+def checked_evidence(evidence, transcript):
+    """仅在引语唯一匹配一行字幕时标出明显错位，保留原始判断与切点。"""
+    if not isinstance(evidence, str) or not transcript:
+        return evidence
+    cues = list(_timed_lines(transcript))
+    notes = []
+    # 兼容早期输出的 01:06-01:08 主播说「…」及当前的 106.90s「…」。
+    clock = r'(?<![\d.:])(?:(\d+):(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)s)'
+    def seconds(m):
+        return float(m[3]) if m[3] else 60 * int(m[1]) + float(m[2])
+
+    for clause in re.split(r'[。；;\n]', evidence):
+        stamps = list(re.finditer(clock, clause))
+        if not stamps:
+            continue
+        for quote in re.finditer(r'[「“"]([^」”"\n]+)[」”"]', clause):
+            text = quote[1].strip()
+            if not 4 <= len(text) <= 40:
+                continue
+            before = [m for m in stamps if m.end() <= quote.start()]
+            if not before:
+                continue
+            start = end = seconds(before[-1])
+            if len(before) >= 2 and clause[before[-2].end():before[-1].start()].strip() in ('-', '–', '至'):
+                start = seconds(before[-2])
+            times = [t for t, line in cues if text in line]
+            if len(times) == 1 and not start - 3 <= times[0] <= end + 3:
+                notes.append(f'「{text}」对应字幕起点 {times[0]:.2f}s')
+    return evidence + ('（时间待核对：' + '，'.join(notes) + '）' if notes else '')
+
+
 def peak_evidence(chat, transcript, start, end, *, has_audio=True):
     """时间相对候选开头。用去重前的核心区间计数，前后文只作解释。"""
     if start is None or end is None or end <= start:
@@ -50,6 +82,9 @@ def peak_evidence(chat, transcript, start, end, *, has_audio=True):
     questions = sum(bool(_QUESTION.fullmatch(v)) for v in core)
     notes = [f'峰内原始弹幕共{total}条，其中短问候/告别/打卡{greetings}条，'
              f'数字1或简短确认{checks}条，含笑声{laughter}条，问号反应{questions}条。']
+    frequent = [f'「{v[:32]}」×{n}' for v, n in Counter(core).most_common(6) if n >= 2]
+    if frequent:
+        notes.append('峰内重复原文（按实际次数）' + '、'.join(frequent) + '。判断多数反应以原始计数为准，勿按摘录占比推断。')
     if greetings >= 5 and greetings * 2 > total:
         notes.append('问候或告别占多数。先剔除礼节性回应，再判断是否有独立事件。')
     if checks >= 5 and checks * 2 > total:

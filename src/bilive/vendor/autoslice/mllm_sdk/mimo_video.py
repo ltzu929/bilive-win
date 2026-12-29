@@ -290,7 +290,7 @@ def judge_candidate_clips_with_mimo(
 
 
 def _empty_reason_from_response(data: dict[str, Any]) -> str:
-    for key in ("empty_reason", "reason", "observed_issue", "summary"):
+    for key in ("empty_reason", "reason", "observed_issue", "summary", "peak_cause"):
         value = _compact_response_value(data.get(key))
         if value:
             return value
@@ -479,6 +479,8 @@ def _build_prompt(
         "caption（最多32字的封面短句）。三个时间均相对候选开头，必须位于 trim 内。"
         "优先让缩略图能看到核心人物、物件或反应；只听到声音而没有合适画面时可省略建议。"
         "why_viewer_would_watch 和 angle 要点明真正的看点，用 evidence 写可核对的时间与细节。"
+        "引述台词时逐句对照 ASR 和原声，写成秒数紧接引语，如 106.90s「原话」。"
+        "直接抄对应行的候选相对秒数，不换算分秒，不从选段起点重新计时，弹幕另标时间。"
         "声音是主角时标题必须体现听感，禁止把玩笑中的技术现象拿来做标题。"
         "trim_start/trim_end 是相对"
         "候选视频开头的秒数。tags 是字符串数组。\n"

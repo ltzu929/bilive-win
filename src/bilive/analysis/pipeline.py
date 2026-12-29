@@ -529,6 +529,9 @@ class AnalysisPipeline:
              "candidate_path":str(candidate),"content_type":result.content_type,"clip_type":result.clip_type}
         plan = self._editorial_suggestion(result, event.start, start, end)
         if plan:
+            if plan.get('evidence') and pre_asr:
+                from bilive.analysis.audience import checked_evidence
+                plan['evidence'] = checked_evidence(plan['evidence'], self._judge_transcript(pre_asr))
             s['editorial_suggestion'] = plan
         s.update(candidate_start=event.start,candidate_end=event.end,core_start=event.burst_start,core_end=event.burst_end,
                  original_source_start=start,original_source_end=end,
