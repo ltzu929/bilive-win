@@ -68,6 +68,43 @@ def test_phonetic_candidates_do_not_rewrite_correct_words():
     assert '一心一亿 → 一心一意' in blind.homophones('一心一亿')
 
 
+@pytest.mark.parametrize('finish,content,reason', [
+    ('length', '{}', 'finish_reason=length'),
+    ('content_filter', '', 'content_filter'),
+    ('stop', 'invalid', '有效 JSON'),
+    ('stop', '{"title":"测试","angle":"解释"}', 'evidence'),
+])
+def test_failed_review_retains_reason_and_never_resends(tmp_path, monkeypatch, finish, content, reason):
+    calls = []
+    def review(*args):
+        calls.append(1)
+        choice = SimpleNamespace(finish_reason=finish, message=SimpleNamespace(content=content))
+        blind.parse_review(SimpleNamespace(choices=[choice]), '', [1, 3])
+    monkeypatch.setattr(blind, 'reread', review)
+    path = tmp_path / 'review.json'
+    first = blind.review_receipt(path, None, {}, {})
+    assert reason in first['error']
+    assert blind.review_receipt(path, None, {}, {}) == first
+    assert calls == [1]
+    blind.write(path, {'requested': True})
+    assert blind.review_receipt(path, None, {}, {}) == {'requested': True}
+    assert calls == [1]
+
+
+def test_compare_more_informative_peak_even_when_not_first(batch, monkeypatch):
+    pipeline, folder, calls = batch
+    source = pipeline.workbench.source('session.mp4')
+    events = [SimpleNamespace(burst_start=i, burst_end=i+1, start=0, end=6) for i in (1, 3)]
+    bindings = [(event, source, vars(event).copy()) for event in events]
+    chat = [(1.1, '111')] * 40 + [(3.1, '怎么回事'), (3.2, '？？？'), (3.4, '哈哈哈')]
+    monkeypatch.setattr(pipeline, '_recall', lambda *args: (source, 6, chat, {}, {}, bindings))
+    monkeypatch.setattr(pipeline, '_prepare', lambda *a, **kw: {'results': b'{}\n', 'transcript': None})
+    monkeypatch.setattr(blind, 'variant', lambda *args: b'{}\n')
+    pipeline.prepare_batch('session.mp4', TASK, folder, blind=True)
+    plan = blind.read(folder / 'analysis-plan.json')
+    assert plan['parts'][0]['custom_ids'] == ['candidate-1', 'candidate-2', 'candidate-2-D']
+
+
 def test_blind_batch_isolated_and_vote_sealed(batch, monkeypatch):
     pipeline, folder, calls = batch
     wb = pipeline.workbench

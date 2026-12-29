@@ -3,7 +3,7 @@ import json
 import pytest
 
 from bilive.analysis import blind
-from bilive.analysis.audience import checked_evidence, is_farewell, peak_evidence
+from bilive.analysis.audience import checked_evidence, comparison_score, is_farewell, peak_evidence
 from bilive.vendor.autoslice.mllm_sdk.mimo_video import candidate_request_body
 
 
@@ -51,6 +51,7 @@ def test_farewell_and_reaction_distribution():
     assert not is_farewell(['晚上好', '签到'])
     notes = peak_evidence(chat(*replies), '', 100, 101)
     assert '「晚安」×8' in notes and '原始计数' in notes
+    assert comparison_score(['1'] * 50) < comparison_score(['哈哈哈', '？？？', '草'])
 
 
 def test_unique_quoted_cue_reports_wrong_clock_without_changing_claim():

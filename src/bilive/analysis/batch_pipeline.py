@@ -46,6 +46,14 @@ def prepare(pipeline, rel, task_id, folder, *, blind=False):
             'model': pipeline.settings.mimo.model, 'batch_run': history['batch_run'], 'transcripts': {}}
 
     def request_lines():
+        compare = None
+        if blind and bindings:
+            from bilive.analysis.audience import comparison_score
+            def score(i):
+                event = bindings[i][0]
+                return comparison_score([v.strip() for t, v in danmaku
+                                         if event.burst_start <= t < event.burst_end])
+            compare = max(range(min(3, len(bindings))), key=score)
         # Stream each encoded video into its file before encoding the next.
         for i, (event, candidate, entry) in enumerate(bindings):
             custom_id = f'candidate-{i + 1}'
@@ -63,7 +71,7 @@ def prepare(pipeline, rel, task_id, folder, *, blind=False):
                 ctx = context_for(pipeline, entry, danmaku, prepared['transcript'], plan['artist'],
                                   str(profile.get('approved_guidance', ''))[:2000])
                 plan.setdefault('blind', {})[custom_id] = ctx
-                if i == 0:
+                if i == compare:
                     try:
                         alternative = variant(prepared['results'], 'D', ctx)
                     except (ValueError, KeyError, TypeError) as exc:

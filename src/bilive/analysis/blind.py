@@ -167,9 +167,31 @@ def reread_prompt(context, original):
             '如果大家在评论说话或唱歌的方式，结合原话和多条反应解释表演，标明哪些是观众形容。'
             '不要把调侃当真实故障，不能断言音色、设备或打赏动机。'
             '只有礼节性问候、测试配合或例行问答时，标题填“不建议切片”，说明缺少什么。'
-            '返回 JSON，先给 reading（疑似误识别的词及常见写法，无则空），'
-            '再给 evidence（时间与依据）、angle（一句话说明具体看点或不足）、title（短标题）三个非空字符串。\n'
+            '只返回一个 JSON 对象，必须含三个非空字符串字段。'
+            'title 是短标题，angle 用一句话说明具体看点或不足，'
+            'evidence 写最多三处相对秒数与依据，疑似误识别只在影响理解时简述。总计不超过 300 字。\n'
             + json.dumps(payload, ensure_ascii=False))
+
+
+def parse_review(response, transcript, span):
+    if not response.choices:
+        raise ValueError('文本复核无候选响应')
+    choice = response.choices[0]
+    if choice.finish_reason != 'stop':
+        raise ValueError(f'文本复核未完整返回，finish_reason={choice.finish_reason}')
+    try:
+        v = json.loads(choice.message.content)
+    except (TypeError, ValueError):
+        raise ValueError('文本复核未返回有效 JSON') from None
+    if not isinstance(v, dict):
+        raise ValueError('文本复核需要 JSON 对象')
+    keys = ('title', 'angle', 'evidence')
+    missing = [k for k in keys if not isinstance(v.get(k), str) or not v[k].strip()]
+    if missing:
+        raise ValueError('文本复核字段缺失或为空：' + ', '.join(missing))
+    review = dict(span=span, **{k: v[k].strip() for k in keys})
+    review['evidence'] = checked_evidence(review['evidence'], transcript)
+    return review
 
 
 def reread(mimo, context, original):
@@ -177,18 +199,32 @@ def reread(mimo, context, original):
     prompt = reread_prompt(context, original)
     with OpenAI(api_key=os.environ['MIMO_API_KEY'], base_url=mimo.base_url, max_retries=0) as client:
         response = client.chat.completions.create(
-            model=mimo.model, timeout=min(45, mimo.timeout), max_completion_tokens=750,
+            model=mimo.model, timeout=min(90, mimo.timeout), max_completion_tokens=2048,
             messages=[{'role': 'user', 'content': prompt}], response_format={'type': 'json_object'},
             extra_body={'thinking': {'type': 'disabled'}})
-    choice = response.choices[0]
-    if choice.finish_reason != 'stop':
-        raise ValueError('文本复核未完整返回')
-    v = json.loads(choice.message.content)
-    keys = ('title', 'angle', 'evidence')
-    if not all(isinstance(v.get(k), str) and v[k].strip() for k in keys):
-        raise ValueError('文本复核字段不完整')
-    return dict(span=original['span'], **{k: v[k].strip() for k in keys}), (
-        response.usage.model_dump() if response.usage else {})
+    usage = response.usage.model_dump() if response.usage else {}
+    try:
+        return parse_review(response, context['candidate_transcript'], original['span']), usage
+    except ValueError as exc:
+        exc.usage = usage
+        raise
+
+
+def review_receipt(path, mimo, context, original):
+    """未确认的请求和已知失败都不自动重发。显式重放使用独立目录。"""
+    if path.exists():
+        return read(path)
+    write(path, {'requested': True})
+    try:
+        review, usage = reread(mimo, context, original)
+        receipt = {'card': review, 'usage': usage}
+    except Exception as exc:
+        # 不将 SDK 的请求内容或鉴权信息写入卡片。
+        reason = str(exc) if isinstance(exc, ValueError) and str(exc).startswith(('文本复核', '所选区间')) else type(exc).__name__
+        receipt = {'requested': True, 'error': reason, 'usage': getattr(exc, 'usage', {})}
+        log.warning('文本复核失败 %s: %s', path, reason)
+    write(path, receipt)
+    return receipt
 
 
 def write(path, data):
@@ -245,12 +281,12 @@ def record_batch(pipeline, plan, rows, bindings, prepared, folder):
                 # 先落请求意图。断电或超时后不自动重复付费。
                 receipt = folder / f'{cid}-reread.json'
                 try:
-                    if not receipt.exists():
-                        write(receipt, {'requested': True})
-                        review, cost = reread(pipeline.settings.mimo, ctx, cards['A'])
-                        write(receipt, {'card': review, 'usage': cost})
-                    cached = read(receipt)
-                    cards['E'], usage['E'] = cached['card'], cached['usage']
+                    cached = review_receipt(receipt, pipeline.settings.mimo, ctx, cards['A'])
+                    usage['E'] = cached.get('usage', {})
+                    if 'card' in cached:
+                        cards['E'] = cached['card']
+                    else:
+                        errors['E'] = cached.get('error', '复核请求无回执，未重复发送')
                 except Exception as exc:
                     errors['E'] = type(exc).__name__
             if len(cards) >= 2 or errors:

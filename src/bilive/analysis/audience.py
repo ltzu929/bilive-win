@@ -36,6 +36,14 @@ def is_farewell(messages):
     return sum(len(v) <= 18 and bool(_GOODBYE.search(v)) for v in messages) > len(messages) / 2
 
 
+def comparison_score(messages):
+    """同一场只加一次音画对照。优先有多样讨论或明显反应的峰，降低例行刷屏优先级。"""
+    useful = [v for v in messages if not _CHECK_IN.fullmatch(v)
+              and not (len(v) <= 18 and _GREETING.search(v))]
+    reactions = sum(bool(_LAUGH.search(v) or _QUESTION.fullmatch(v) or _VOICE.search(v)) for v in useful)
+    return (len(set(useful)) + min(reactions, 20)) / max(1, len(messages)) ** .5
+
+
 def checked_evidence(evidence, transcript):
     """仅在引语唯一匹配一行字幕时标出明显错位，保留原始判断与切点。"""
     if not isinstance(evidence, str) or not transcript:
