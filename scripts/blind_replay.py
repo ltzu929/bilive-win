@@ -24,7 +24,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('recording', type=Path)
     parser.add_argument('candidate', type=int, help='候选序号，从 1 开始')
-    parser.add_argument('--groups', default='AE', choices=['AE', 'ACD', 'ABCD', 'ABCDE'])
+    parser.add_argument('--groups', default='AE', choices=['AE', 'ADE', 'ACD', 'ABCD', 'ABCDE'])
     parser.add_argument('--corrected', type=Path, help='人工校对的完整时间轴文本')
     parser.add_argument('--run', action='store_true')
     args = parser.parse_args()
@@ -61,26 +61,35 @@ def main():
     run = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
     cache = wb.artifacts / 'blind-replay' / run
     video = folder / f"candidate-{round(entry['start']*1000)}-{round(entry['end']*1000)}.mp4"
-    cards, usage = {}, {}
+    cards, usage, errors = {}, {}, {}
     with ProcessLock(cache / 'run.lock'):
         line = None
         for code in args.groups:
+            # E 依赖 A 的切点。读到 A 后先检查，避免白跑中间的付费音画组。
+            if 'E' in args.groups and 'A' in cards and not cards['A']['span']:
+                parser.error('原版没有有效选段，无法文本复核')
             path = cache / f'{code}.json'
+            if code == 'E':
+                receipt = blind.review_receipt(path, mimo, ctx, cards['A'])
+                if 'card' not in receipt:
+                    errors[code] = receipt.get('error', '复核请求无回执，未重复发送')
+                    usage[code] = receipt.get('usage', {})
+                    if len(cards) < 2:
+                        parser.error(errors[code])
+                    print(errors[code], file=sys.stderr)
+                    continue
+                cards[code], usage[code] = receipt['card'], receipt['usage']
+                continue
             if path.exists():
                 previous = blind.read(path)
                 if 'card' not in previous:
                     parser.error(f'{code} 组有未确认的调用，不自动重复计费')
                 cards[code], usage[code] = previous['card'], previous['usage']
                 continue
-            if code == 'A' and args.groups == 'AE':
+            if code == 'A' and args.groups in ('AE', 'ADE'):
                 part = next(p for p in plan['parts'] if cid in p['custom_ids'])
                 i = plan['parts'].index(part)
                 row = blind.read(folder / 'nightly-batch' / f'result-{i}.json')[cid]
-            elif code == 'E':
-                if not cards['A']['span']:
-                    parser.error('原版没有有效选段，无法文本复核')
-                blind.write(path, {'requested': True})
-                cards[code], usage[code] = blind.reread(mimo, ctx, cards['A'])
             else:
                 from openai import OpenAI
                 if line is None:
@@ -97,12 +106,12 @@ def main():
                     extra = {'thinking': body.pop('thinking')}
                     result = client.chat.completions.create(**body, extra_body=extra, timeout=mimo.timeout)
                     row = {'response': {'status_code': 200, 'body': result.model_dump()}}
-            if code != 'E':
-                result = parse_batch_result(row, artist=plan['artist'], model=mimo.model,
-                                            duration=ctx['candidate_duration'])
-                cards[code], usage[code] = blind.card(result), result.token_usage
+            result = parse_batch_result(row, artist=plan['artist'], model=mimo.model,
+                                        duration=ctx['candidate_duration'])
+            transcript = corrected if code == 'B' else ctx['candidate_transcript']
+            cards[code], usage[code] = blind.card(result, transcript), result.token_usage
             blind.write(path, {'card': cards[code], 'usage': usage[code]})
-        key = blind.make_trial(wb, rel, entry, run, mimo.model, cards, usage, {})
+        key = blind.make_trial(wb, rel, entry, run, mimo.model, cards, usage, errors)
         print(f'http://127.0.0.1:2233/workbench/#/blind?id={key}')
 
 
