@@ -223,24 +223,122 @@ def _remote_part(client, path, state, part, folder, can_create, now):
     part['done'] = True
 
 
+def _prepare_parts(wb, pipeline, task, folder, path, state, cutoff):
+    rel = state['source_relpath']
+    _display(wb, state, 'preparing', '正在本机准备候选视频和批量请求')
+    if state.get('blind_cutoff'):
+        pipeline.prepare_batch(rel, task, folder, blind=True)
+    else:
+        pipeline.prepare_batch(rel, task, folder)
+    plan = _read(folder / 'analysis-plan.json')
+    parts = [dict(p, output=f'result-{i}.json') for i, p in enumerate(plan['parts'])]
+    for part in parts:
+        name = part['file']
+        file = (folder / name).resolve()
+        if (name != file.name or file.parent != folder.resolve()
+                or not name.startswith('batch-input-') or not name.endswith('.jsonl')):
+            raise ValueError('批量输入不在本场准备目录内')
+    state.update(phase='ready', parts=parts, run_cutoff=cutoff)
+    _write(path, state)
+    _display(wb, state, 'ready', '候选已准备好，正在提交 MiMo 批量分析')
+
+
+def _advance_parts(wb, folder, path, state, *, clock, now, client_factory):
+    from bilive.analysis.batch_transport import BatchCredentialsError
+
+    client = None
+    for part in state['parts']:
+        if part.get('done'):
+            continue
+        enabled = _enabled(wb, state)
+        if not part.get('intent') and not enabled:
+            part.update(done=True, error='主播已关闭夜间批量，此组未提交')
+            _write(path, state)
+            continue
+        try:
+            client = client or client_factory()
+            _remote_part(client, path, state, part, folder,
+                         lambda: _enabled(wb, state), clock())
+            part.pop('last_error', None)
+        except Exception as exc:
+            reason = redact(str(exc))[:450]
+            restore_access = part.get('intent') and (
+                isinstance(exc, BatchCredentialsError) or getattr(exc, 'status_code', None) in (401, 403))
+            if (_permanent(exc) and not restore_access) or now - part.get('intent', now) > 30 * 86400:
+                part.update(done=True, error=reason)
+            else:
+                part['last_error'] = reason
+        _write(path, state)
+
+
+def _schedule_recheck(wb, path, state, clock):
+    parts = state['parts']
+    sent = sum(bool(p.get('batch_id')) for p in parts)
+    attempted = any(p.get('intent') and not p.get('done') for p in parts)
+    phase = 'submitted' if attempted else 'ready'
+    message = (f'云端已确认 {sent}/{len(parts)} 个批次，将自动取回结果'
+               if attempted else '候选已准备好，等待重试提交 MiMo')
+    err = next((p['last_error'] for p in parts if p.get('last_error')), None)
+    if err:
+        message += '。稍后自动重查：' + err
+    delay = (120 if err else POLL_SECONDS) if attempted or err else 0
+    state.update(phase=phase, next_check=clock() + delay)
+    _write(path, state)
+    _display(wb, state, phase, message)
+    return {'ok': True, 'phase': phase}
+
+
+def _collect_results(wb, pipeline, task, folder, path, state):
+    rel = state['source_relpath']
+    rows = {}
+    for part in state.get('parts', []):
+        if part.get('error'):
+            rows.update({cid: {'custom_id': cid, 'error': {'message': part['error']}}
+                         for cid in part['custom_ids']})
+        else:
+            rows.update(_read(folder / part['output']))
+    current = RecordingTasks(wb).history_for_write(wb.source(rel))
+    if current.get('batch_stage') != 'completed':
+        _display(wb, state, 'collecting', '正在将批量判断写回候选')
+    result = pipeline.apply_batch(rel, task, folder, rows)
+    all_failed = rows and all(row.get('error') for row in rows.values())
+    message = None
+    if all_failed:
+        error = next(iter(rows.values()))['error']
+        message = 'MiMo 批量判断均未成功：' + str(error.get('message', error) if isinstance(error, dict) else error)[:400]
+    elif result.get('failed_candidates') and result['failed_candidates'] == result['candidates']:
+        message = '所有候选的批量准备或判断都失败，请在分析证据中查看原因'
+    _finish(wb, path, state, message)
+    return result
+
+
+def _resume_receipt(wb, task, folder, path, state):
+    """A crash after saving the receipt may leave input files and the pending marker."""
+    receipt = folder / 'receipt.json'
+    if not receipt.exists():
+        return None
+    finished = _read(receipt)
+    if (finished.get('task') != task or finished.get('source_relpath') != state['source_relpath']
+            or finished.get('phase') not in {'done', 'failed'}):
+        raise ValueError('批量收据与当前场次不符')
+    with wb.lock():
+        _release_inputs(folder, path)
+    return {'ok': finished['phase'] == 'done', 'already_finished': True}
+
+
 def execute_batch(wb, pipeline, task, *, clock=None, client_factory=None, cutoff=None):
-    from bilive.analysis.batch_transport import BatchCredentialsError, MimoBatchClient
+    # Resolve the optional SDK outside the failure handler so a missing dependency
+    # cannot consume a pending batch or remove its inputs.
+    from bilive.analysis.batch_transport import MimoBatchClient
     clock = clock or time.time
     path = _pending(wb, task)
     if not path.exists():
         return {'ok': True, 'already_finished': True}
     state = _read(path)
     folder = _folder(wb, task)
-    rel = state['source_relpath']
-    receipt = folder / 'receipt.json'
-    if receipt.exists():
-        finished = _read(receipt)
-        if (finished.get('task') != task or finished.get('source_relpath') != rel
-                or finished.get('phase') not in {'done', 'failed'}):
-            raise ValueError('批量收据与当前场次不符')
-        with wb.lock():
-            _release_inputs(folder, path)
-        return {'ok': finished['phase'] == 'done', 'already_finished': True}
+    receipt = _resume_receipt(wb, task, folder, path, state)
+    if receipt is not None:
+        return receipt
     now = clock()
     if cutoff is None:
         cutoff = dispatch_cutoff(now)
@@ -255,63 +353,16 @@ def execute_batch(wb, pipeline, task, *, clock=None, client_factory=None, cutoff
         if not _due(state, now, cutoff):
             return {'ok': True, 'phase': state['phase']}
         if state['phase'] == 'queued':
-            _display(wb, state, 'preparing', '正在本机准备候选视频和批量请求')
-            if state.get('blind_cutoff'):
-                pipeline.prepare_batch(rel, task, folder, blind=True)
-            else:
-                pipeline.prepare_batch(rel, task, folder)
-            plan = _read(folder / 'analysis-plan.json')
-            parts = [dict(p, output=f'result-{i}.json') for i, p in enumerate(plan['parts'])]
-            for part in parts:
-                name = part['file']
-                file = (folder / name).resolve()
-                if (name != file.name or file.parent != folder.resolve()
-                        or not name.startswith('batch-input-') or not name.endswith('.jsonl')):
-                    raise ValueError('批量输入不在本场准备目录内')
-            state.update(phase='ready', parts=parts, run_cutoff=cutoff)
-            _write(path, state)
-            _display(wb, state, 'ready', '候选已准备好，正在提交 MiMo 批量分析')
+            _prepare_parts(wb, pipeline, task, folder, path, state, cutoff)
+            parts = state['parts']
 
         if parts:
             if cutoff is not None:
                 state['run_cutoff'] = cutoff
-            client = None
-            for part in parts:
-                if part.get('done'):
-                    continue
-                enabled = _enabled(wb, state)
-                if not part.get('intent') and not enabled:
-                    part.update(done=True, error='主播已关闭夜间批量，此组未提交')
-                    _write(path, state)
-                    continue
-                try:
-                    client = client or (client_factory or MimoBatchClient)()
-                    _remote_part(client, path, state, part, folder,
-                                 lambda: _enabled(wb, state), clock())
-                    part.pop('last_error', None)
-                except Exception as exc:
-                    reason = redact(str(exc))[:450]
-                    restore_access = part.get('intent') and (
-                        isinstance(exc, BatchCredentialsError) or getattr(exc, 'status_code', None) in (401, 403))
-                    if (_permanent(exc) and not restore_access) or now - part.get('intent', now) > 30 * 86400:
-                        part.update(done=True, error=reason)
-                    else:
-                        part['last_error'] = reason
-                _write(path, state)
+            _advance_parts(wb, folder, path, state, clock=clock, now=now,
+                           client_factory=client_factory or MimoBatchClient)
             if not all(p.get('done') for p in parts):
-                sent = sum(bool(p.get('batch_id')) for p in parts)
-                attempted = any(p.get('intent') and not p.get('done') for p in parts)
-                phase = 'submitted' if attempted else 'ready'
-                message = (f'云端已确认 {sent}/{len(parts)} 个批次，将自动取回结果'
-                           if attempted else '候选已准备好，等待重试提交 MiMo')
-                err = next((p['last_error'] for p in parts if p.get('last_error')), None)
-                if err:
-                    message += '。稍后自动重查：' + err
-                delay = (120 if err else POLL_SECONDS) if attempted or err else 0
-                state.update(phase=phase, next_check=clock() + delay)
-                _write(path, state)
-                _display(wb, state, phase, message)
-                return {'ok': True, 'phase': phase}
+                return _schedule_recheck(wb, path, state, clock)
 
         # Import can run formal ASR and NVENC. Keep daytime downloads on disk
         # without starting a new GPU job or issuing another cloud request.
@@ -322,26 +373,7 @@ def execute_batch(wb, pipeline, task, *, clock=None, client_factory=None, cutoff
             _write(path, state)
             _display(wb, state, 'downloaded', '云端结果已保存，等待北京时间 00:00 生成片段')
             return {'ok': True, 'phase': 'downloaded'}
-        rows = {}
-        for part in parts:
-            if part.get('error'):
-                rows.update({cid: {'custom_id': cid, 'error': {'message': part['error']}}
-                             for cid in part['custom_ids']})
-            else:
-                rows.update(_read(folder / part['output']))
-        current = RecordingTasks(wb).history_for_write(wb.source(rel))
-        if current.get('batch_stage') != 'completed':
-            _display(wb, state, 'collecting', '正在将批量判断写回候选')
-        result = pipeline.apply_batch(rel, task, folder, rows)
-        all_failed = rows and all(row.get('error') for row in rows.values())
-        message = None
-        if all_failed:
-            error = next(iter(rows.values()))['error']
-            message = 'MiMo 批量判断均未成功：' + str(error.get('message', error) if isinstance(error, dict) else error)[:400]
-        elif result.get('failed_candidates') and result['failed_candidates'] == result['candidates']:
-            message = '所有候选的批量准备或判断都失败，请在分析证据中查看原因'
-        _finish(wb, path, state, message)
-        return result
+        return _collect_results(wb, pipeline, task, folder, path, state)
     except (LockUnavailable, ActionConflict):
         raise  # A busy workbench does not consume this durable operation.
     except OSError as exc:

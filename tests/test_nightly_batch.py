@@ -311,6 +311,53 @@ def test_legacy_ready_recording_reuses_prepared_files_at_midnight(recording):
     assert len(r.remote.uploads) == 1
 
 
+@pytest.mark.parametrize('hour,minute,defer', [(5, 59, False), (6, 0, True)])
+def test_batch_import_window_is_checked_after_download(recording, hour, minute, defer):
+    r = recording
+    nightly.register_remux(r.wb, r.rel, now=stamp(22, 23, 28))
+    assert advance(r, stamp(23, 0, 0))['phase'] == 'submitted'
+    r.remote.finished = True
+    result = advance(r, stamp(23, hour, minute))
+    if defer:
+        assert result['phase'] == 'downloaded' and not r.applied
+        # Restart with no provider access. The saved rows are sufficient.
+        result = nightly.execute_batch(r.wb, r.pipeline, r.task, clock=lambda: stamp(24, 0, 0),
+                                       client_factory=lambda: pytest.fail('unexpected new cloud request'))
+    assert result['ok'] and len(r.applied) == 1
+    assert len(r.remote.created) == 1
+
+
+def test_batch_retries_only_unfinished_group_and_keeps_uploaded_file(recording):
+    r = recording
+    nightly.register_remux(r.wb, r.rel, now=stamp(22, 23, 28))
+    def prepare(rel, task, folder):
+        folder.mkdir(parents=True)
+        parts = []
+        for number in (1, 2):
+            name = f'batch-input-{number}.jsonl'
+            (folder / name).write_text('{}\n')
+            parts.append({'file': name, 'custom_ids': [f'candidate-{number}']})
+        nightly._write(folder / 'analysis-plan.json', {'parts': parts})
+    r.pipeline.prepare_batch = prepare
+    r.remote.finished = True
+    attempts = []
+    def create(file_id, name):
+        attempts.append(name)
+        if len(attempts) == 2:
+            error = RuntimeError('rate limit')
+            error.status_code = 429
+            raise error
+        return 'batch-test'
+    r.remote.create = create
+    assert advance(r, stamp(23, 0, 0))['phase'] == 'ready'
+    assert advance(r, stamp(23, 0, 1))['phase'] == 'ready'
+    assert len(attempts) == 2 and not r.applied
+    assert advance(r, stamp(23, 0, 2))['ok']
+    assert len(attempts) == 3 and attempts[1] == attempts[2] != attempts[0]
+    assert len(r.remote.uploads) == 2
+    assert len(r.applied) == 1 and set(r.applied[0]) == {'candidate-1', 'candidate-2'}
+
+
 @pytest.mark.parametrize('batch', [True, False])
 def test_manual_analysis_can_replace_only_unstarted_automatic_work(recording, batch):
     r = recording
