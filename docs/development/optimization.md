@@ -16,9 +16,15 @@
 
 12 月 15 日用 12 月 4 日呜米第 3 个候选的历史转写和弹幕做了三轮 MiMo 文本复核。带入旧标题时仍怀疑口误。去掉标题、只提供切点和附近材料后找到了大小对比，但仍沿用「艺人」。用词典给出同音候选后识别出「小鸟依人」与前句的联系，但又把弹幕延伸误写成已确定的含义。三轮依次用了 2941、1815、1711 个 token，未重传视频。多项输入有变化，结果只作为开发案例，不计入新片盲评。记录在本机 `artifacts/research/blind-pilot-20261215/`。
 
+## 标题和封面的点击理由
+
+封面制作方式尚未确定，已试过 GPT 网页版和本地 ComfyUI。工作台提供原帧下载、提示词复制和上传预览。呜米「小鸟依人」一例经复听确认，真实看点是前后两句的双关。此前更受认可的网页样图只代表这次对照的偏好。[封面制作与实测记录](automatic-cover.md)
+
+音画对照仍待验证。以「小鸟依人」为首例，固定原声和上下文，对照原始字幕与人工校对字幕，再用普通用法检验模型能否区分语境。[双关识别对照](automatic-cover.md#双关识别对照待验证)
+
 ## 后续对照开源 VTuber 切片项目
 
-参考仓库是 **`MelanLee-shadow/bilibili-vtuber-clip`**。它按台词、表情和动作匹配表情包的适用情境，规避同场或近期重复，并比较原帧、贴图、抠图等候选。先把素材适用情境和候选对照方法用于 Bilive 封面准备。该项目的抠图分支使用 CPA 图像服务。[项目](https://github.com/MelanLee-shadow/bilibili-vtuber-clip) · [贴图选择](https://github.com/MelanLee-shadow/bilibili-vtuber-clip/blob/main/src/autoslice/manual_lane/cover_emote_pick.py) · [候选生成](https://github.com/MelanLee-shadow/bilibili-vtuber-clip/blob/main/assets/manual_lane/remote/cover_candidates.py)
+参考仓库是 **`MelanLee-shadow/bilibili-vtuber-clip`**。它按台词、表情和动作匹配表情包的适用情境，规避同场或近期重复，并比较原帧、贴图、抠图等候选。可参考它的候选对照方法。该项目的抠图分支使用 CPA 图像服务。[项目](https://github.com/MelanLee-shadow/bilibili-vtuber-clip) · [贴图选择](https://github.com/MelanLee-shadow/bilibili-vtuber-clip/blob/main/src/autoslice/manual_lane/cover_emote_pick.py) · [候选生成](https://github.com/MelanLee-shadow/bilibili-vtuber-clip/blob/main/assets/manual_lane/remote/cover_candidates.py)
 
 封面流程跑通后，用同一批 Bilive 录播对照它的整场转写选片和字幕疑点复听。选片记录弹幕较少时补到了哪些值得切的片段，字幕记录减少了哪些人工修改及增加的处理时间，再决定是否接入。[上游流水线说明](https://github.com/MelanLee-shadow/bilibili-vtuber-clip/blob/main/docs/pipeline/manual-lane-supervision.md)
 

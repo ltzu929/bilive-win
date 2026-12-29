@@ -4,8 +4,8 @@
 |---|---|
 | [使用说明](usage/README.md) | 安装和启动、录播分析、人工补选、字幕、聊天精剪、投稿、回收与维护 |
 | [投稿页说明](development/submission-editor.md) | 从一条成片选封面原帧、准备 GPT 提示词、回传封面、保存草稿或提交投稿 |
-| [开发与验收计划](development/optimization.md) | 自动封面进度、实片验收和后续开源项目对照 |
-| [自动封面准备](development/automatic-cover.md) | 试跑本地合成工作流，准备从夜间分析到投稿页候选的接入 |
+| [开发与验收计划](development/optimization.md) | 封面策划、实片验收和后续开源项目对照 |
+| [封面制作试验与验收](development/automatic-cover.md) | 样图比较、看点核对与本地 ComfyUI 实验 |
 | [项目结构与状态约定](development/project.md) | 定位模块，厘清录播时间、精剪时间、后台任务和发布状态 |
 | [历史索引](history/README.md) | 查某次测试的样本、实验条件和结果，或还原某项决定的来由 |
 

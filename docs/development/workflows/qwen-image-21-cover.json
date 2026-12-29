@@ -1,0 +1,380 @@
+{
+  "last_node_id": 11,
+  "last_link_id": 12,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "LoadImage",
+      "title": "主播参考图",
+      "pos": [40, 40],
+      "size": [300, 330],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [1]
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": ["bilive-character-reference.png", "image"]
+    },
+    {
+      "id": 2,
+      "type": "UNETLoader",
+      "title": "Qwen-Image-2.1 INT8",
+      "pos": [40, 440],
+      "size": [327, 100],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [2]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UNETLoader",
+        "models": [
+          {
+            "name": "qwen_image_2.1_int8_convrot.safetensors",
+            "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/diffusion_models/qwen_image_2.1_int8_convrot.safetensors",
+            "directory": "diffusion_models"
+          }
+        ]
+      },
+      "widgets_values": ["qwen_image_2.1_int8_convrot.safetensors", "default"]
+    },
+    {
+      "id": 3,
+      "type": "CLIPLoader",
+      "title": "图文编码器",
+      "pos": [40, 590],
+      "size": [327, 130],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [3]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CLIPLoader",
+        "models": [
+          {
+            "name": "qwen3vl_8b_w4a8.safetensors",
+            "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/text_encoders/qwen3vl_8b_w4a8.safetensors",
+            "directory": "text_encoders"
+          }
+        ]
+      },
+      "widgets_values": ["qwen3vl_8b_w4a8.safetensors", "qwen_image", "default"]
+    },
+    {
+      "id": 4,
+      "type": "VAELoader",
+      "title": "Qwen-Image-2.1 VAE",
+      "pos": [40, 770],
+      "size": [327, 72],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [4, 5]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAELoader",
+        "models": [
+          {
+            "name": "qwen_image_2.1_vae_bf16.safetensors",
+            "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/vae/qwen_image_2.1_vae_bf16.safetensors",
+            "directory": "vae"
+          }
+        ]
+      },
+      "widgets_values": ["qwen_image_2.1_vae_bf16.safetensors"]
+    },
+    {
+      "id": 5,
+      "type": "TextEncodeQwenImage21",
+      "title": "封面提示词（旧实验含误听，试做请替换）",
+      "pos": [430, 40],
+      "size": [465, 370],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 3
+        },
+        {
+          "name": "images.image_1",
+          "type": "IMAGE",
+          "link": 1,
+          "localized_name": "image_1",
+          "shape": 7
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 4,
+          "shape": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "links": [6]
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "links": [7]
+        },
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "TextEncodeQwenImage21"
+      },
+      "widgets_values": [
+        "参考图 <image1> 用于保持呜米的角色造型。保留银白长发、粉红眼睛、白色兽耳、红色头饰、红黑外套和黑色颈圈。\n\n画一张横向 16:9 的单幅动漫封面，定格在呜米念出「小鸟艺人」笑弯眼睛的那一刻。用中景拍桌后的呜米，她微微前倾，露出笑弯的眼睛和完整的两只白色兽耳。头顶留出约画高十分之一的空间。桌上靠近画面中央有一只圆滚滚的小黄鸟，它歪头站在小话筒前，像一本正经地等着开唱。呜米和小鸟处在同一间暖色直播间，主体轮廓清楚。\n\n左侧约三分之一以粗体中文写完整短句「小鸟艺人」。标题采用亮色和深色描边，与背景有清楚的明暗区分。整张图的文字只有这一句。",
+        "",
+        512
+      ]
+    },
+    {
+      "id": 6,
+      "type": "QwenImage21Cache",
+      "title": "Qwen 参考图缓存",
+      "pos": [430, 470],
+      "size": [280, 105],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [8]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "QwenImage21Cache"
+      },
+      "widgets_values": ["auto", "int8"]
+    },
+    {
+      "id": 7,
+      "type": "EmptyLatentImage",
+      "title": "16:9 新画布",
+      "pos": [430, 620],
+      "size": [280, 115],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [9]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "EmptyLatentImage"
+      },
+      "widgets_values": [1024, 576, 1]
+    },
+    {
+      "id": 8,
+      "type": "KSampler",
+      "title": "生成封面",
+      "pos": [980, 100],
+      "size": [300, 275],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 8
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 6
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 7
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 9
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [10]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "KSampler"
+      },
+      "widgets_values": [0, "randomize", 25, 1, "euler", "simple", 1]
+    },
+    {
+      "id": 9,
+      "type": "VAEDecode",
+      "title": "解码成图",
+      "pos": [1350, 100],
+      "size": [225, 70],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 10
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 5
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [11]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEDecode"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 10,
+      "type": "ImageScale",
+      "title": "投稿封面尺寸 960 × 540",
+      "pos": [1350, 240],
+      "size": [260, 150],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 11
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [12]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageScale"
+      },
+      "widgets_values": ["lanczos", 960, 540, "disabled"]
+    },
+    {
+      "id": 11,
+      "type": "SaveImage",
+      "title": "保存封面 PNG",
+      "pos": [1690, 100],
+      "size": [350, 300],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 12
+        }
+      ],
+      "outputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SaveImage"
+      },
+      "widgets_values": ["BiliveCover/Qwen21"]
+    }
+  ],
+  "links": [
+    [1, 1, 0, 5, 1, "IMAGE"],
+    [2, 2, 0, 6, 0, "MODEL"],
+    [3, 3, 0, 5, 0, "CLIP"],
+    [4, 4, 0, 5, 2, "VAE"],
+    [5, 4, 0, 9, 1, "VAE"],
+    [6, 5, 0, 8, 1, "CONDITIONING"],
+    [7, 5, 1, 8, 2, "CONDITIONING"],
+    [8, 6, 0, 8, 0, "MODEL"],
+    [9, 7, 0, 8, 3, "LATENT"],
+    [10, 8, 0, 9, 0, "LATENT"],
+    [11, 9, 0, 10, 0, "IMAGE"],
+    [12, 10, 0, 11, 0, "IMAGE"]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.62,
+      "offset": [40, 55]
+    }
+  },
+  "version": 0.4
+}
