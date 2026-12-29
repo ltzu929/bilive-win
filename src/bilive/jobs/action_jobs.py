@@ -81,6 +81,23 @@ class ActionJobStore:
                     path.replace(folder / f"{uuid.uuid4().hex}-{path.name}")
         return valid
 
+    def current_analysis(self, target: str, job_id: str | None) -> ActionJob | None:
+        """Poll one known job. A replacement can take over after a manual override."""
+        if job_id:
+            for status in (ActionJobStatus.PROCESSING, ActionJobStatus.PENDING):
+                try:
+                    job = self.load_job(self._path(job_id, status))
+                except FileNotFoundError:
+                    continue
+                if job.action == 'start_analysis' and job.target == target:
+                    return job
+        # A terminal or absent job ends polling. The detail refresh reads its result.
+        for status in (ActionJobStatus.PENDING, ActionJobStatus.PROCESSING):
+            for _, job in self.valid_jobs(status):
+                if job.action == 'start_analysis' and job.target == target:
+                    return job
+        return None
+
     def find_active(self, action: str, target: str) -> ActionJob | None:
         for status in (ActionJobStatus.PENDING, ActionJobStatus.PROCESSING):
             for path, job in self.valid_jobs(status, quarantine=True):

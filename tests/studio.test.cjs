@@ -28,12 +28,63 @@ const ready = {
   publish_approval: false,
 };
 
+test("clip cards use one bounded list, preserve staged detail and omit missing recordings", async () => {
+  const ctx = studio();
+  const map = new Map([["segment", ready]]);
+  const urls = [];
+  ctx.reviewAPI = async path => {
+    urls.push(path);
+    return urls.length === 1
+      ? { items: [{...ready, title:"stale"}, {...ready, segment_id:"new"}], skipped:1, next_offset:200 }
+      : { items: [{...ready, segment_id:"lost", source_relpath:"old.mp4"}], skipped:0, next_offset:null };
+  };
+  const source = Buffer.from(ready.source_relpath).toString("base64url");
+  const skipped = await ctx.loadClipSummaries(map, new Set(map.keys()), new Set([source]), () => true);
+  assert.equal(skipped, 1);
+  assert.equal(map.get("segment"), ready);
+  assert.deepEqual([...map.keys()], ["segment","new"]);
+  assert.deepEqual(urls, ["/api/clips?limit=200&offset=0","/api/clips?limit=200&offset=200"]);
+});
+
 test("unknown submission requires attention and is not offered for another approval", () => {
   const ctx = studio();
   const clip = {...ready, state:"unconfirmed", publish_approval:true};
   assert.equal(ctx.reviewable(clip), false);
   assert.equal(ctx.clipGroup(clip), "edit");
   assert.ok(vm.runInContext('uploadGroups.all.includes("unconfirmed") && uploadGroups.failed.includes("unconfirmed")',ctx));
+});
+
+test("live polling preserves evidence and drafts and fetches full detail only at completion", async () => {
+  const ctx = studio();
+  ctx.location.hash = "#/library";
+  ctx.document.getElementById = () => null;
+  const calls = [], delays = [];
+  ctx.setTimeout = (_, delay) => delays.push(delay);
+  const review = vm.runInContext("review", ctx);
+  const original = {candidates:[{start:42}], file_count:12};
+  Object.assign(review, {task:{task_id:"abc"}, rangeUnsaved:true, evidence:original,
+    analysisJob:{job_id:"job", status:"processing"}});
+  let done = false;
+  ctx.reviewAPI = async url => {
+    calls.push(url);
+    if (url.includes("analysis-progress")) return {analysis_job:done ? null : review.analysisJob,
+      evidence:{total:1, status:done ? "done" : "processing"}};
+    if (url.endsWith("segments")) return {analysis_job:{status:"done"},items:[ready]};
+    return {status:"done",candidates:[]};
+  };
+  ctx.renderManualWorkbench = () => assert.fail("must not overwrite the editor");
+  await ctx.watchRecordingAnalysis("abc",0);
+  assert.deepEqual(calls, ["/api/recordings/abc/analysis-progress?offset=0&job_id=job"]);
+  assert.equal(review.evidence, original);
+  done = true;
+  await ctx.watchRecordingAnalysis("abc",0);
+  assert.equal(calls.length,4);
+  assert.equal(review.analysisJob.status,"done");
+  assert.equal(review.rangeUnsaved,true);
+  assert.deepEqual(delays,[2000]);
+  assert.equal(ctx.recordingPollDelay(null,{status:"batch_waiting",batch_stage:"submitted"}),30000);
+  await ctx.watchRecordingAnalysis("abc",1);
+  assert.equal(calls.length,4);
 });
 
 test("home only offers valid, idle staged finals and skips stale or missing items", async () => {

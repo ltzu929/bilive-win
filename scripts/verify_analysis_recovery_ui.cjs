@@ -12,23 +12,28 @@ const assert = require('node:assert/strict');
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     let worker = 'paused', status = 'pending', wakes = 0, submissions = 0, blocked = false;
+    const job = () => ({job_id:'a'.repeat(32), status, progress:blocked ? {reason:'CUDA unavailable'} : {}});
+    const evidence = {
+      total: 3, summary: {completed:0},
+      candidates: [
+        {state:'processing',timings:{judgment:{status:'processing'}}},
+        {state:'processing',timings:{auxiliary_asr:{status:'processing'}}},
+        {state:'processing',timings:{judgment:{status:'done'}}},
+      ],
+    };
+    await page.route('**/api/recordings/' + task + '/analysis-progress?*', route =>
+      route.fulfill({json: {worker:{state:worker}, analysis_job:job(), evidence:{...evidence, progress_only:true}}}));
     await page.route('**/api/recordings/' + task + '/segments', async route => {
       const response = await route.fetch();
       const data = await response.json();
       data.worker = {state:worker};
-      data.analysis_job = {job_id:'isolated-browser-job',status,progress:blocked ? {reason:'CUDA unavailable'} : {}};
+      data.analysis_job = job();
       await route.fulfill({response,json:data});
     });
     await page.route('**/api/recordings/' + task + '/evidence?*', async route => {
       const response = await route.fetch();
       const data = await response.json();
-      data.total = 3;
-      data.summary = {completed:0};
-      data.candidates = [
-        {state:'processing',timings:{judgment:{status:'processing'}}},
-        {state:'processing',timings:{auxiliary_asr:{status:'processing'}}},
-        {state:'processing',timings:{judgment:{status:'done'}}},
-      ];
+      Object.assign(data, evidence);
       await route.fulfill({response,json:data});
     });
     await page.route('**/api/worker/wake', async route => {

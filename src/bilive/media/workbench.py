@@ -76,6 +76,26 @@ class Workbench:
         return [s for p in sorted(self.root.glob("*.json"))
                 if (s := self.load(p.stem))["source_relpath"] == source]
 
+    def clip_summaries(self, limit: int, offset: int) -> dict:
+        """Read one bounded page of cards, independent of recording and job counts."""
+        fields = ('segment_id', 'source_relpath', 'source_start', 'source_end', 'title',
+                  'revision', 'state', 'cover_path', 'final_path', 'publish_approval', 'chat_cuts')
+        paths = sorted(self.root.glob('*.json'))
+        items = []
+        skipped = 0
+        for path in paths[offset:offset + limit]:
+            try:
+                segment = self.load(path.stem)
+                if (not isinstance(segment, dict) or segment.get('segment_id') != path.stem
+                        or not isinstance(segment.get('source_relpath'), str)):
+                    raise ValueError('invalid segment identity')
+                items.append({key: segment[key] for key in fields if key in segment})
+            except (OSError, ValueError):
+                # A single corrupt or concurrently removed segment must not hide the rest.
+                skipped += 1
+        return {'items': items, 'skipped': skipped,
+                'next_offset': offset + limit if offset + limit < len(paths) else None}
+
     def active(self, sid: str) -> dict | None:
         for status in ("pending", "processing"):
             for p, job in self.jobs.valid_jobs(ActionJobStatus(status)):

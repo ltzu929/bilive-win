@@ -430,6 +430,7 @@ async function renderManualWorkbench() {
       total: all.length,
       segments,
       analysisSegments: segments,
+      analysisProgress: null,
       analysisJob,
       evidence,
       lifecycle,
@@ -478,7 +479,7 @@ function updateReviewActions() {
   }
   const dirty = review.unsaved || review.styleUnsaved || review.rangeUnsaved;
   const draftNames = [review.unsaved && "字幕", review.styleUnsaved && "样式", review.rangeUnsaved && "范围"].filter(Boolean).join("、");
-  const batchActive = review.evidence?.status === "batch_waiting";
+  const batchActive = (review.analysisProgress || review.evidence)?.status === "batch_waiting";
   const locked = s.publish_approval || s.active_job || s.state === "dropped" || review.savingSubtitles || batchActive;
   for (const id of ['review-human-reason', 'review-human-uncertain', 'review-human-kind', 'review-feedback-save']) {
     const control = document.getElementById(id);
@@ -618,10 +619,10 @@ function candidateEmptyReason(c) {
   return c.state === "empty" ? (c.reason && c.reason !== "MiMo returned empty clips" ? c.reason : "AI 未选出达标片段，未提供具体理由")
     : "旧记录未保存具体理由";
 }
-function recordingAnalysisState(job = review.analysisJob, evidence = review.evidence, segments = review.analysisSegments || review.segments, worker = review.analysisWorker) {
+function recordingAnalysisState(job = review.analysisJob, evidence = review.analysisProgress || review.evidence, segments = review.analysisSegments || review.segments, worker = review.analysisWorker) {
   const e = evidence || {}, total = e.total || 0;
   // Recount a complete page to support older API summaries without the empty outcome.
-  const summary = e.candidates?.length === total ? {
+  const summary = !e.progress_only && e.candidates?.length === total ? {
     completed: e.candidates.filter(c => !["processing", "batch_waiting"].includes(c.state)).length,
     dropped: e.candidates.filter(c => c.state === "drop").length,
     empty: e.candidates.filter(candidateReturnedEmpty).length,
@@ -743,6 +744,28 @@ async function watchRecordingAnalysis(taskId, epoch) {
   const current = () => pageKey() === "library" && pageEpoch === epoch && review.task?.task_id === taskId;
   if (!current()) return;
   try {
+    const params = new URLSearchParams({offset: review.evidenceOffset});
+    if (review.analysisJob?.job_id) params.set("job_id", review.analysisJob.job_id);
+    const progress = await reviewAPI(`/api/recordings/${taskId}/analysis-progress?${params}`);
+    if (!current()) return;
+    const delay = recordingPollDelay(progress.analysis_job, progress.evidence);
+    if (delay) {
+      review.analysisJob = progress.analysis_job;
+      review.analysisWorker = progress.worker;
+      // Keep the full evidence (seek points, files, judgments) attached to the open editor.
+      review.analysisProgress = progress.evidence;
+      updateRecordingAnalysis();
+      analysisTimer = setTimeout(() => watchRecordingAnalysis(taskId, epoch), delay);
+      return;
+    }
+    const editing = review.unsaved || review.styleUnsaved || review.rangeUnsaved || review.savingSubtitles ||
+      analysisInputSnapshot() !== review.analysisInputs || document.querySelector("dialog[open]");
+    if (!editing && !review.segment?.active_job) {
+      review.analysisPlaybackTask = taskId;
+      await renderManualWorkbench();
+      return;
+    }
+    // Fetch final detail once without replacing the user's draft or player.
     const [data, evidence] = await Promise.all([
       reviewAPI(`/api/recordings/${taskId}/segments`),
       reviewAPI(`/api/recordings/${taskId}/evidence?limit=20&offset=${review.evidenceOffset}`),
@@ -751,18 +774,11 @@ async function watchRecordingAnalysis(taskId, epoch) {
     review.analysisJob = data.analysis_job;
     review.analysisWorker = data.worker;
     review.analysisSegments = data.items;
+    review.analysisProgress = null;
     review.evidence = evidence;
-    const delay = recordingPollDelay(data.analysis_job, evidence);
-    const ended = delay === 0;
-    const editing = review.unsaved || review.styleUnsaved || analysisInputSnapshot() !== review.analysisInputs || document.querySelector("dialog[open]");
-    // Poll only status while working. Rebuild at completion only when no draft is being edited.
-    if (ended && !editing && !review.segment?.active_job) {
-      review.analysisPlaybackTask = taskId;
-      await renderManualWorkbench();
-      return;
-    }
-    updateRecordingAnalysis(ended && evidence.status !== "batch_failed" ? "分析已结束。当前播放和编辑已保留；保存草稿后点击“刷新场次”查看最新片段。" : "");
-    if (!ended) analysisTimer = setTimeout(() => watchRecordingAnalysis(taskId, epoch), delay);
+    const next = recordingPollDelay(data.analysis_job, evidence);
+    updateRecordingAnalysis(!next && evidence.status !== "batch_failed" ? "分析已结束。当前播放和编辑已保留；保存草稿后点击“刷新场次”查看最新片段。" : "");
+    if (next) analysisTimer = setTimeout(() => watchRecordingAnalysis(taskId, epoch), next);
   } catch (e) {
     if (!current()) return;
     updateRecordingAnalysis(`状态暂时无法更新：${e.message}。已提交任务仍保留，正在重新查询。`);

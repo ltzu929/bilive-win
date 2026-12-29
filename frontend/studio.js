@@ -230,6 +230,20 @@ function clipGroup(s) {
     return "busy";
   return reviewable(s) ? "ready" : "edit";
 }
+async function loadClipSummaries(clips, stagedIds, sourceIds, current) {
+  let offset = 0, skipped = 0;
+  do {
+    const page = await reviewAPI(`/api/clips?limit=200&offset=${offset}`);
+    if (!current()) return;
+    for (const s of page.items) {
+      if (!stagedIds.has(s.segment_id) && sourceIds.has(submissionSourceId(s)))
+        clips.set(s.segment_id, s);
+    }
+    skipped += page.skipped;
+    offset = page.next_offset;
+  } while (offset != null);
+  return skipped;
+}
 async function renderClips() {
   const current = beginPage("clips"),
     main = byId("main"),
@@ -353,21 +367,12 @@ async function renderClips() {
     }
     setMessage("clip-load", "正在读取其他场次…");
     draw();
-    let failed = 0;
-    const batches = await mapStudioItems(sources, current, async (r) => {
-      try {
-        return (await reviewAPI(`/api/recordings/${r.task_id}/segments`)).items;
-      } catch {
-        failed++;
-        return [];
-      }
-    });
+    const failed = await loadClipSummaries(clips, stagedIds, sourceIds, current);
     if (!current()) return;
-    for (const s of batches.flat()) if (!stagedIds.has(s.segment_id)) clips.set(s.segment_id, s);
     loading = false;
     mergePublicationStates(clips, history);
     if (view.room && ![...clips.values()].some((s) => recordingMeta(s).upKey === view.room)) view.room = "";
-    setMessage("clip-load", failed ? `有 ${failed} 个场次读取失败，请刷新重试` : "");
+    setMessage("clip-load", failed ? `有 ${failed} 条片段记录读取失败，请刷新重试` : "");
     draw();
   } catch (e) {
     if (current()) pageError("切片库", e, renderClips);

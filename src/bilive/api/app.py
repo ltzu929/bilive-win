@@ -472,6 +472,11 @@ def list_recordings(
     }
 
 
+@app.get("/api/clips")
+def clip_summaries(limit: int = Query(200, ge=1, le=200), offset: int = Query(0, ge=0)):
+    return workbench.clip_summaries(limit, offset)
+
+
 @app.get("/api/segments/{segment_id}")
 def get_segment(segment_id: str) -> dict[str, Any]:
     return workbench.detail(segment_id)
@@ -488,9 +493,25 @@ def recording_segments(task_id: str) -> dict:
     return {"items": workbench.list(rel), "source_relpath": rel,
             "auto_analysis_enabled":settings.analysis.auto_start is True,
             "worker":worker_control.status(),
-            "analysis_job":({"job_id":newest.job_id,"status":newest.status.value,
-                            "automatic":newest.payload.get("automatic") is True,
-                            "progress":newest.progress,"result":newest.result} if newest else None)}
+            "analysis_job": _analysis_job(newest)}
+
+
+def _analysis_job(job):
+    if not job:
+        return None
+    return {"job_id": job.job_id, "status": job.status.value,
+            "automatic": job.payload.get("automatic") is True,
+            "progress": job.progress, "result": job.result}
+
+
+@app.get('/api/recordings/{task_id}/analysis-progress')
+def recording_progress(task_id: str, job_id: str | None = Query(None, pattern=r'^[a-f0-9]{32}$'),
+                       offset: int = Query(0, ge=0)):
+    from bilive.media.evidence import analysis_progress
+    validate_id(task_id)
+    job = jobs.current_analysis(task_id, job_id)
+    return {"analysis_job": _analysis_job(job), "worker": worker_control.status(),
+            "evidence": analysis_progress(workbench, task_id, offset)}
 
 
 @app.get('/api/recordings/{task_id}/evidence')

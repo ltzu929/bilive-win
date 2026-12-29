@@ -59,6 +59,8 @@ Bilive 在 Windows 本机完成直播录制、弹幕选段、字幕制作与人�
 
 动作任务按 `pending → processing → done / failed` 落盘。领取任务和重启恢复都检查锁与执行进程身份。原执行进程已退出的 `processing` 任务可重新回到 `pending`。处理状态与内容判断分别保存，例如动作已经 `done` 时，片段仍可处于待人工复核的 `review`。回收另有 `trash_status` 记录阻塞和部分移动等结果。[任务存储](../../src/bilive/jobs/action_jobs.py) · [状态定义](../../src/bilive/domain/states.py)
 
+切片库通过 `GET /api/clips` 每页读取最多 200 条片段摘要，保留原录播筛选、待确认成片和发布历史合并。单场编辑页首次加载和任务结束时读取完整详情，分析期间使用 `GET /api/recordings/{task_id}/analysis-progress`，按任务编号和场次读取进度。轮询不统计媒体目录占用，也不扫描已结束的任务。
+
 ## 发布与回收
 
 生成成片后，队列记录为 `staged`。首次批准通常依次进入 `queued → uploading → uploaded → publishing → published`。保有远端文件名的重试可以复用已上传媒体，避免重复传输。任务失败或取消在队列单独展示，B 站审核、公开展示和收益要到平台核对。[状态定义](../../src/bilive/domain/models.py) · [消费者](../../src/bilive/upload/consumer.py)
