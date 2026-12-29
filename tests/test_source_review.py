@@ -145,6 +145,47 @@ def test_expiry_protects_active_analysis_then_preserves_finals(env):
     assert final.read_bytes() == b'protected final'
 
 
+def test_windows_checkpoint_busy_after_move_does_not_repeat_move(env, monkeypatch):
+    wb, service, task = env
+    service.finish(task, True)
+    service.queue(task)
+    job = wb.jobs.claim('test')
+    moved = []
+    mover = service.mover
+    def move(paths):
+        moved.extend(paths)
+        mover(paths)
+    service.mover = move
+    replace = Path.replace
+    failures = []
+    def busy(path, target):
+        if moved and path.parent == service.root and len(failures) < 2:
+            failures.append(len(moved))
+            error = PermissionError('transient Windows lock')
+            error.winerror = 5
+            raise error
+        return replace(path, target)
+    monkeypatch.setattr(Path, 'replace', busy)
+    assert service.execute(job)['ok']
+    assert failures == [1, 1]
+    assert len(moved) == len(set(moved)) == len(service.load(task)['trash_results'])
+
+
+def test_persistent_windows_checkpoint_error_is_reported(env, monkeypatch):
+    _, service, task = env
+    record = service.ensure('session.mp4')
+    calls = []
+    def blocked(path, target):
+        calls.append(path)
+        error = PermissionError('persistent Windows lock')
+        error.winerror = 32
+        raise error
+    monkeypatch.setattr(Path, 'replace', blocked)
+    with pytest.raises(PermissionError):
+        service.save({**record, 'manual_keep': True})
+    assert len(calls) == 4 and not service.load(task).get('manual_keep')
+
+
 def test_source_raw_recycled_but_final_and_review_artifacts_survive(env):
     wb, service, task = env
     service.ensure('session.mp4', now=100)

@@ -57,6 +57,16 @@ class SourceReview:
         path = self.root / f"{validate_id(record['task_id'])}.json"
         tmp = path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+        # Windows readers can briefly deny replacement after a successful move.
+        # Retry the checkpoint only, never the file move or the whole operation.
+        for delay in (0.02, 0.04, 0.08):
+            try:
+                tmp.replace(path)
+                return
+            except PermissionError as exc:
+                if getattr(exc, 'winerror', None) not in (5, 32):
+                    raise
+                time.sleep(delay)
         tmp.replace(path)
 
     def ensure(self, rel: str, now=None) -> dict:
