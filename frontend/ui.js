@@ -1,4 +1,29 @@
 /* Shared presentation helpers. API authority stays with the existing backend. */
+const apiURL = (path) =>
+  location.pathname.startsWith("/workbench/") && path.startsWith("/api/")
+    ? "/studio-api/" + path.slice(5)
+    : path;
+async function reviewAPI(path, body) {
+  const r = await fetch(
+    apiURL(path),
+    body === undefined
+      ? {}
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+  );
+  const data = await r.json();
+  if (!r.ok)
+    throw new Error(
+      typeof data.detail === "string"
+        ? data.detail
+        : JSON.stringify(data.detail),
+    );
+  return data;
+}
+
 const htmlEscape = (v) =>
   String(v ?? "").replace(
     /[&<>"']/g,

@@ -19,6 +19,17 @@ Bilive 在 Windows 本机完成直播录制、弹幕选段、字幕制作与人�
 - 字幕列表以正文编辑为主，点击行可定位。字幕和样式可以一起保存，恢复的浏览器草稿仍需与服务端当前版本核对。
 - 发布默认值与字幕样式支持全局、主播和单片段覆盖。单条片段的编辑不会回写主播默认。模型、设备与并发参数放在高级设置。
 
+### 修改工作台时从哪里看
+
+前端按 [index.html](../../frontend/index.html) 的顺序加载原生脚本。共享请求函数在 [ui.js](../../frontend/ui.js)。[workbench.js](../../frontend/workbench.js) 负责当前场次、草稿、播放位置和事件绑定。
+
+| 修改内容 | 入口 |
+|---|---|
+| 审核按钮何时可点、下一步去哪里 | [review-actions.js](../../frontend/review-actions.js) 的 `reviewActionState`，配套[状态组合测试](../../tests/review_actions.test.cjs) |
+| 审核页面布局、候选和证据展示 | [review-view.js](../../frontend/review-view.js) |
+| 分析进度、恢复、场次终审和回收操作 | [recording-analysis.js](../../frontend/recording-analysis.js) |
+| 主播档案、默认合集和编辑指导 | [streamer-profiles.js](../../frontend/streamer-profiles.js) |
+
 ## 进程与配置
 
 | 组件 | 职责和入口 |

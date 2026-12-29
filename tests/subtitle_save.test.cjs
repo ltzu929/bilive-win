@@ -25,7 +25,7 @@ function editor({ textDirty = true, styleDirty = true } = {}) {
       querySelector: selector => selector === '#review-lines tr' ? row : null,
       querySelectorAll: selector => selector === '#review-lines tr' ? [row] : []},
   });
-  for (const path of ['frontend/ui.js', 'frontend/workbench.js']) {
+  for (const path of ['frontend/ui.js', 'frontend/workbench.js', 'frontend/review-actions.js']) {
     vm.runInContext(fs.readFileSync(path, 'utf8'), ctx);
   }
   ctx.textDirty = textDirty;

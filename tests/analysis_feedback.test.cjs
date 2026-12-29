@@ -5,6 +5,8 @@ const vm = require('node:vm');
 const context = vm.createContext({ Date });
 vm.runInContext(fs.readFileSync('frontend/ui.js', 'utf8'), context);
 vm.runInContext(fs.readFileSync('frontend/workbench.js', 'utf8'), context);
+vm.runInContext(fs.readFileSync('frontend/recording-analysis.js', 'utf8'), context);
+vm.runInContext(fs.readFileSync('frontend/review-view.js', 'utf8'), context);
 const state = (job, evidence, segments = [], worker) => {
   context.input = { job, evidence, segments, worker };
   return vm.runInContext('recordingAnalysisState(input.job, input.evidence, input.segments, input.worker)', context);

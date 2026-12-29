@@ -13,7 +13,7 @@ function studio() {
     location: { pathname: "/workbench/", hash: "#/home" },
     document: { addEventListener() {} },
   });
-  for (const file of ["ui", "workbench", "pages", "submission", "studio", "screening"]) {
+  for (const file of ["ui", "workbench", "recording-analysis", "review-actions", "pages", "submission", "studio", "screening"]) {
     vm.runInContext(fs.readFileSync("frontend/" + file + ".js", "utf8"), context);
   }
   return context;
